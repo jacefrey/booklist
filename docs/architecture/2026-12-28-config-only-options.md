@@ -39,7 +39,7 @@ Estimated volume: about 4,000 Open Library re-checks a month plus weekly checks 
 - **Basic tier:** about $0.15 per node-hour in the latest snapshot found (older pages show $0.28). One node running all month is roughly $110. Not confirmed; check the pricing page.
 - **Eventing:** listed for Enterprise; sources disagree on whether Basic includes it. Not on the Free tier.
 - **Data API:** HTTP access to key-value and SQL++ at `https://{clusterId}.data.cloud.couchbase.com`; SQL++ goes through a passthrough to the Query Service. Enabling it costs extra. Whether the Free tier offers it: unknown.
-- **Free tier:** one node, 8 GB; deleted after 30 days of inactivity. Whether scheduled writes count as activity: unknown.
+- **Free tier:** one node, 8 GB. Older sources said free clusters are deleted after 30 days of inactivity; the Capella console now says a Free Tier cluster is kept running "for as long as you need".
 
 ## Recommendation
 

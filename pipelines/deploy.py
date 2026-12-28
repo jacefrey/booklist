@@ -1,0 +1,338 @@
+"""Create or update booklist's Capella database and Windmill workspace.
+
+Reads pipelines/config.yaml and the windmill/ folder, then brings both
+services to match them through their REST APIs. Safe to re-run: anything
+that already exists is left alone or updated in place.
+
+    python pipelines/deploy.py                 # apply
+    python pipelines/deploy.py --dry-run       # show what would change
+    python pipelines/deploy.py --only windmill # one service
+
+API tokens come from the environment, never from files in the repo:
+    CAPELLA_API_KEY   Capella Management API key (Organization Owner)
+    WINDMILL_TOKEN    Windmill user token for the workspace
+In a session whose network proxy adds these credentials itself, any
+placeholder value works.
+
+The database password for Windmill is generated here and sent straight to
+Capella and to a Windmill secret variable. It is never printed or written
+to disk.
+"""
+
+import argparse
+import base64
+import os
+import secrets
+import sys
+import time
+from pathlib import Path
+
+import requests
+import yaml
+
+HERE = Path(__file__).resolve().parent
+CAPELLA_API = "https://cloudapi.cloud.couchbase.com"
+WINDMILL_API = "https://app.windmill.dev/api"
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+class Api:
+    def __init__(self, base, token, dry_run):
+        self.base = base
+        self.dry_run = dry_run
+        self.s = requests.Session()
+        self.s.headers["Authorization"] = f"Bearer {token}"
+
+    def call(self, method, path, ok=(200, 201, 202, 204), write=False, **kw):
+        if write and self.dry_run:
+            log(f"    (dry run) {method} {path}")
+            return None
+        r = self.s.request(method, self.base + path, timeout=60, **kw)
+        if r.status_code not in ok:
+            raise SystemExit(f"{method} {path} -> {r.status_code}: {r.text[:500]}")
+        if not r.content:
+            return None
+        try:
+            return r.json()
+        except ValueError:
+            return r.text
+
+    def get(self, path, **kw):
+        return self.call("GET", path, **kw)
+
+    def post(self, path, body, **kw):
+        return self.call("POST", path, write=True, json=body, **kw)
+
+
+# ---------------------------------------------------------------- Capella
+
+
+def capella(cfg, api, wm):
+    c = cfg["capella"]
+    log("Capella")
+
+    org = api.get("/v4/organizations")["data"][0]["id"]
+    o = f"/v4/organizations/{org}"
+
+    projects = api.get(f"{o}/projects", params={"perPage": 100})["data"]
+    project = next((p["id"] for p in projects if p["name"] == c["project"]), None)
+    if project:
+        log(f"  project {c['project']}: exists")
+    else:
+        log(f"  project {c['project']}: creating")
+        r = api.post(f"{o}/projects", {"name": c["project"]})
+        project = r and r["id"]
+    if not project:
+        return log("  (dry run stops here: the project doesn't exist yet)")
+    p = f"{o}/projects/{project}"
+
+    cl = c["cluster"]
+    clusters = api.get(f"{p}/clusters", params={"perPage": 100})["data"]
+    cluster = next((x for x in clusters if x["name"] == cl["name"]), None)
+    if cluster:
+        log(f"  cluster {cl['name']}: exists ({cluster['currentState']})")
+        cluster_id = cluster["id"]
+    else:
+        log(f"  cluster {cl['name']}: creating (free tier, {cl['provider']} {cl['region']})")
+        r = api.post(
+            f"{p}/clusters/freeTier",
+            {"name": cl["name"],
+             "cloudProvider": {"type": cl["provider"], "region": cl["region"]}},
+        )
+        if not r:
+            return log("  (dry run stops here: the cluster doesn't exist yet)")
+        cluster_id = r["id"]
+    k = f"{p}/clusters/{cluster_id}"
+
+    cluster = wait_healthy(api, f"{p}/clusters/freeTier/{cluster_id}")
+
+    buckets = api.get(f"{k}/buckets")["data"]
+    bucket = next((b for b in buckets if b["name"] == c["bucket"]), None)
+    if bucket:
+        log(f"  bucket {c['bucket']}: exists")
+        bucket_id = bucket["id"]
+    else:
+        log(f"  bucket {c['bucket']}: creating")
+        r = api.post(f"{k}/buckets/freeTier", {"name": c["bucket"]})
+        # Capella bucket IDs are the base64 of the bucket name.
+        bucket_id = (r and r.get("id")) or base64.b64encode(c["bucket"].encode()).decode()
+    b = f"{k}/buckets/{bucket_id}"
+
+    existing = {} if not bucket else {
+        s["name"]: {x["name"] for x in s.get("collections") or []}
+        for s in api.get(f"{b}/scopes")["scopes"]
+    }
+    for scope, collections in c["scopes"].items():
+        if scope not in existing:
+            log(f"  scope {scope}: creating")
+            api.post(f"{b}/scopes", {"name": scope})
+            existing[scope] = set()
+        for coll in collections:
+            if coll in existing[scope]:
+                log(f"  collection {scope}.{coll}: exists")
+            else:
+                log(f"  collection {scope}.{coll}: creating")
+                api.post(f"{b}/scopes/{scope}/collections", {"name": coll})
+
+    have = set()
+    if bucket:
+        r = api.get(f"{k}/queryService/indexes", params={"bucket": c["bucket"]})
+        have = {d["indexName"] for d in r.get("definitions") or []}
+    for ix in c["indexes"]:
+        if ix["name"] in have:
+            log(f"  index {ix['name']}: exists")
+        else:
+            log(f"  index {ix['name']}: creating")
+            api.post(f"{k}/queryService/indexes", {"definition": ix["definition"]})
+
+    cidrs = {x["cidr"] for x in api.get(f"{k}/allowedcidrs", params={"perPage": 100})["data"]}
+    for a in c["allowed_cidrs"]:
+        if a["cidr"] in cidrs:
+            log(f"  allowed address {a['cidr']}: exists")
+        else:
+            log(f"  allowed address {a['cidr']}: adding")
+            api.post(f"{k}/allowedcidrs", {"cidr": a["cidr"], "comment": a.get("comment", "")})
+
+    # Database user. A new password is made only when the user is new or
+    # Windmill has lost its copy; otherwise both stay as they are.
+    users = api.get(f"{k}/users", params={"perPage": 100})["data"]
+    user = next((u for u in users if u["name"] == c["database_user"]), None)
+    var = cfg["windmill"]["password_variable"]
+    if not wm:
+        log(f"  database user {c['database_user']}: skipped (needs Windmill to hold its password)")
+    elif user and wm.exists(f"/variables/exists/{var}"):
+        log(f"  database user {c['database_user']}: exists, Windmill has its password")
+    else:
+        if user:
+            # Windmill has lost the password: replace the user with a new one.
+            log(f"  database user {c['database_user']}: replacing (Windmill has no password)")
+            api.call("DELETE", f"{k}/users/{user['id']}", write=True)
+        else:
+            log(f"  database user {c['database_user']}: creating")
+        password = new_password()
+        api.post(f"{k}/users", {
+            "name": c["database_user"], "password": password,
+            "access": [{"privileges": ["data_reader", "data_writer"],
+                        "resources": {"buckets": [{"name": c["bucket"]}]}}]})
+        wm.set_variable(var, password, "Capella password for the windmill database user")
+
+    conn = cluster.get("connectionString", "") if cluster else ""
+    if conn and not conn.startswith("couchbase"):
+        conn = "couchbases://" + conn
+    return conn
+
+
+def wait_healthy(api, path, timeout_s=1800):
+    if api.dry_run:
+        return api.get(path)
+    start = time.time()
+    while True:
+        cluster = api.get(path)
+        state = cluster["currentState"]
+        if state == "healthy":
+            return cluster
+        if state.endswith("Failed") or state in ("turnedOff", "offline"):
+            raise SystemExit(f"cluster is {state}; turn it on or fix it in Capella, then re-run")
+        if time.time() - start > timeout_s:
+            raise SystemExit(f"cluster still {state} after {timeout_s}s; re-run later")
+        log(f"  waiting for the cluster ({state})...")
+        time.sleep(30)
+
+
+def new_password():
+    # Letters, digits and a few safe symbols; Capella needs upper, lower,
+    # digit and symbol.
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    core = "".join(secrets.choice(alphabet) for _ in range(28))
+    return "Aa1!" + core
+
+
+# ---------------------------------------------------------------- Windmill
+
+
+class Windmill:
+    def __init__(self, api, workspace):
+        self.api = api
+        self.w = f"/w/{workspace}"
+
+    def exists(self, path):
+        return self.api.get(self.w + path) is True
+
+    def post(self, path, body):
+        return self.api.post(self.w + path, body)
+
+    def set_variable(self, path, value, description):
+        if self.exists(f"/variables/exists/{path}"):
+            log(f"  variable {path}: updating")
+            self.post(f"/variables/update/{path}", {"value": value})
+        else:
+            log(f"  variable {path}: creating (secret)")
+            self.post("/variables/create", {"path": path, "value": value,
+                                            "is_secret": True, "description": description})
+
+
+def windmill_setup(cfg, wm):
+    c = cfg["windmill"]
+    log("Windmill: folder and resource type")
+    if wm.exists(f"/folders/exists/{c['folder']}"):
+        log(f"  folder {c['folder']}: exists")
+    else:
+        log(f"  folder {c['folder']}: creating")
+        wm.post("/folders/create", {"name": c["folder"]})
+
+    rt = c["resource_type"]
+    body = {"name": rt["name"], "schema": rt["schema"], "description": rt["description"]}
+    if wm.exists(f"/resources/type/exists/{rt['name']}"):
+        log(f"  resource type {rt['name']}: updating")
+        wm.post(f"/resources/type/update/{rt['name']}",
+                {"schema": rt["schema"], "description": rt["description"]})
+    else:
+        log(f"  resource type {rt['name']}: creating")
+        wm.post("/resources/type/create", body)
+
+
+def windmill_resource(cfg, wm, conn):
+    c = cfg["windmill"]
+    if not conn:
+        return log("  resource: skipped (no Capella connection string yet)")
+    value = {"connection_string": conn,
+             "username": cfg["capella"]["database_user"],
+             "password": f"$var:{c['password_variable']}"}
+    if wm.exists(f"/resources/exists/{c['resource']}"):
+        log(f"  resource {c['resource']}: updating")
+        wm.post(f"/resources/update_value/{c['resource']}", {"value": value})
+    else:
+        log(f"  resource {c['resource']}: creating")
+        wm.post("/resources/create", {"path": c["resource"], "value": value,
+                                      "resource_type": c["resource_type"]["name"]})
+
+
+def windmill_code(cfg, wm):
+    root = HERE / cfg["windmill"]["source_dir"]
+    log("Windmill: scripts, flows, schedules")
+    for f in sorted(root.rglob("*.py")):
+        path = f.relative_to(root).with_suffix("").as_posix()
+        content = f.read_text()
+        summary = content.splitlines()[0].lstrip("# ").strip()
+        log(f"  script {path}: deploying")
+        wm.post("/scripts/create", {"path": path, "summary": summary, "content": content,
+                                    "language": "python3", "auto_parent": True})
+    for f in sorted(root.rglob("flow.yaml")):
+        path = f.parent.relative_to(root).as_posix().removesuffix(".flow")
+        flow = yaml.safe_load(f.read_text())
+        body = {"path": path, "summary": flow["summary"],
+                "description": flow.get("description", ""),
+                "value": flow["value"], "schema": flow.get("schema")}
+        if wm.exists(f"/flows/exists/{path}"):
+            log(f"  flow {path}: updating")
+            wm.post(f"/flows/update/{path}", body)
+        else:
+            log(f"  flow {path}: creating")
+            wm.post("/flows/create", body)
+    for f in sorted(root.rglob("*.schedule.yaml")):
+        path = f.relative_to(root).as_posix().removesuffix(".schedule.yaml")
+        s = yaml.safe_load(f.read_text())
+        body = {"path": path, **s}
+        if wm.exists(f"/schedules/exists/{path}"):
+            log(f"  schedule {path}: updating")
+            body.pop("path")
+            wm.post(f"/schedules/update/{path}", body)
+        else:
+            log(f"  schedule {path}: creating")
+            wm.post("/schedules/create", body)
+
+
+# ---------------------------------------------------------------- main
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--config", default=HERE / "config.yaml", type=Path)
+    ap.add_argument("--only", choices=["capella", "windmill"])
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    cfg = yaml.safe_load(args.config.read_text())
+
+    wm = None
+    if args.only != "capella":
+        token = os.environ.get("WINDMILL_TOKEN") or "set-by-proxy"
+        wm = Windmill(Api(WINDMILL_API, token, args.dry_run), cfg["windmill"]["workspace"])
+        windmill_setup(cfg, wm)
+
+    conn = None
+    if args.only != "windmill":
+        key = os.environ.get("CAPELLA_API_KEY") or "set-by-proxy"
+        conn = capella(cfg, Api(CAPELLA_API, key, args.dry_run), wm)
+
+    if wm:
+        if args.only != "windmill":
+            windmill_resource(cfg, wm, conn)
+        windmill_code(cfg, wm)
+    log("done")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
