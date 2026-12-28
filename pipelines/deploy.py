@@ -137,12 +137,12 @@ def capella(cfg, api, wm):
                 log(f"  collection {scope}.{coll}: creating")
                 api.post(f"{b}/scopes/{scope}/collections", {"name": coll})
 
-    have = set()
-    if bucket:
-        r = api.get(f"{k}/queryService/indexes", params={"bucket": c["bucket"]})
-        have = {d["indexName"] for d in r.get("definitions") or []}
     for ix in c["indexes"]:
-        if ix["name"] in have:
+        scope, coll = ix["keyspace"].split(".")
+        found = bucket and api.get(
+            f"{k}/queryService/indexes/{ix['name']}", ok=(200, 404),
+            params={"bucket": c["bucket"], "scope": scope, "collection": coll})
+        if found and found.get("indexName") == ix["name"]:
             log(f"  index {ix['name']}: exists")
         else:
             log(f"  index {ix['name']}: creating")
@@ -299,7 +299,10 @@ def windmill_code(cfg, wm):
         if wm.exists(f"/schedules/exists/{path}"):
             log(f"  schedule {path}: updating")
             body.pop("path")
+            enabled = body.pop("enabled", True)
             wm.post(f"/schedules/update/{path}", body)
+            # update ignores "enabled"; it has its own endpoint.
+            wm.post(f"/schedules/setenabled/{path}", {"enabled": enabled})
         else:
             log(f"  schedule {path}: creating")
             wm.post("/schedules/create", body)

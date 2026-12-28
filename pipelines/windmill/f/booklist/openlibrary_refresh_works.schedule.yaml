@@ -3,6 +3,6 @@ schedule: "0 17 3 1 * *"
 timezone: Etc/UTC
 script_path: f/booklist/openlibrary_refresh_works
 is_flow: true
-enabled: true
+enabled: false  # off until the refresh fits the free plan; see pipelines/README.md
 args:
   batch_size: 500
