@@ -27,7 +27,15 @@ in the spirit of Astronomer, excluding Google Cloud, AWS and Azure.
 | **Redpanda Connect** | YAML pipelines (inputs → processors → outputs) | Redpanda Cloud hosts them | Couchbase output is marked self-managed only | n/a | Ruled out for hosted use |
 | **Pipedream** | Low-code workflows | Hosted | n/a | n/a | Ruled out: Workflows shut down on 2027-03-31 |
 
-## Recommendation
+## Update: Kestra Cloud is not open to individuals
+
+The maintainer found on 2026-12-28 that Kestra Cloud access isn't offered to
+individuals. Self-hosting Kestra would mean running a server or container,
+which the requirements rule out. Kestra is therefore out for now, and
+**Windmill Cloud** moves up from fallback. The original reasoning is kept
+below for reference.
+
+## Original recommendation (superseded)
 
 **Kestra Cloud.** It matches the brief almost exactly:
 
