@@ -1,0 +1,124 @@
+# Fetch one Open Library work, keep the response in raw, rebuild its core
+# document, and queue merged or missing works for review.
+# DRAFT: not yet run.
+summary: Open Library - fetch one work
+description: >-
+  Fetches one work from Open Library, stores the response in
+  raw.openlibrary, rebuilds its core.works document with SQL++, and puts
+  redirects and 404s in ops.review_queue.
+value:
+  modules:
+    - id: fetch
+      summary: Fetch the work from Open Library
+      value:
+        type: script
+        path: f/booklist/fetch_openlibrary_work
+        input_transforms:
+          work_id:
+            type: javascript
+            expr: flow_input.work_id
+
+    - id: save_raw
+      summary: Store the response as-is in raw.openlibrary
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          params:
+            type: javascript
+            expr: >-
+              ({work_id: results.fetch.work_id, url: results.fetch.url,
+              status: results.fetch.status, body: results.fetch.body})
+          statement:
+            type: static
+            value: |
+              UPSERT INTO booklist.`raw`.openlibrary (KEY, VALUE)
+              VALUES ($work_id, {
+                "source": "openlibrary",
+                "url": $url,
+                "status": $status,
+                "fetched_at": NOW_STR(),
+                "body": $body
+              })
+
+    - id: build_core
+      summary: Rebuild the core.works document from raw
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          params:
+            type: javascript
+            expr: '({work_id: flow_input.work_id})'
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.works AS w
+              USING (
+                SELECT META(r).id AS ol_id,
+                       r.body.title AS title,
+                       r.body.first_publish_date AS first_publish_date,
+                       ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END AS ol_authors,
+                       r.body.subjects AS subjects,
+                       r.fetched_at AS checked_at
+                FROM booklist.`raw`.openlibrary AS r USE KEYS $work_id
+                WHERE r.status = 200 AND r.body.type.`key` = "/type/work"
+              ) AS src
+              ON w.ids.openlibrary = src.ol_id
+              WHEN MATCHED THEN UPDATE SET
+                w.title = src.title,
+                w.first_publish_date = src.first_publish_date,
+                w.ol_authors = src.ol_authors,
+                w.subjects = src.subjects,
+                w.checked_at = src.checked_at
+              WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
+                "type": "work",
+                "title": src.title,
+                "first_publish_date": src.first_publish_date,
+                "ol_authors": src.ol_authors,
+                "subjects": src.subjects,
+                "ids": {"openlibrary": src.ol_id},
+                "checked_at": src.checked_at
+              })
+
+    - id: queue_problems
+      summary: Queue merged or missing works for review
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          params:
+            type: javascript
+            expr: '({work_id: flow_input.work_id})'
+          statement:
+            type: static
+            value: |
+              UPSERT INTO booklist.ops.review_queue (KEY k, VALUE v)
+              SELECT "openlibrary::" || META(r).id AS k,
+                     {"source": "openlibrary",
+                      "ol_id": META(r).id,
+                      "reason": CASE WHEN r.status = 404 THEN "not found"
+                                     ELSE "redirected to " || r.body.location END,
+                      "queued_at": NOW_STR()} AS v
+              FROM booklist.`raw`.openlibrary AS r USE KEYS $work_id
+              WHERE r.status = 404 OR r.body.type.`key` = "/type/redirect"
+
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  properties:
+    work_id:
+      type: string
+      description: Open Library work ID, e.g. OL45804W
+      pattern: ^OL[0-9]+W$
+  required:
+    - work_id

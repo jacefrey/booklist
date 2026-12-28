@@ -1,0 +1,8 @@
+# Windmill cron has a seconds field: 03:17 UTC on the 1st of each month.
+schedule: "0 17 3 1 * *"
+timezone: Etc/UTC
+script_path: f/booklist/openlibrary_refresh_works
+is_flow: true
+enabled: true
+args:
+  batch_size: 500

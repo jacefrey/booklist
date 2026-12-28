@@ -32,7 +32,8 @@ in the spirit of Astronomer, excluding Google Cloud, AWS and Azure.
 The maintainer found on 2026-12-28 that Kestra Cloud access isn't offered to
 individuals. Self-hosting Kestra would mean running a server or container,
 which the requirements rule out. Kestra is therefore out for now, and
-**Windmill Cloud** moves up from fallback. The original reasoning is kept
+**Windmill Cloud** moves up from fallback and is now the chosen orchestrator; a
+draft is in `../../pipelines/`. The original reasoning is kept
 below for reference.
 
 ## Original recommendation (superseded)

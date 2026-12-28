@@ -1,0 +1,22 @@
+/* booklist: Capella layout. Run once, statement by statement, in the Capella
+   Query Workbench. Assumes a bucket named `booklist` already exists
+   (buckets are created in the Capella UI). DRAFT: not yet run. */
+
+CREATE SCOPE booklist.`raw` IF NOT EXISTS;
+CREATE SCOPE booklist.core IF NOT EXISTS;
+CREATE SCOPE booklist.ops IF NOT EXISTS;
+
+/* raw: API responses stored as returned, one document per source record */
+CREATE COLLECTION booklist.`raw`.openlibrary IF NOT EXISTS;
+
+/* core: curated master data */
+CREATE COLLECTION booklist.core.works IF NOT EXISTS;
+
+/* ops: review queue */
+CREATE COLLECTION booklist.ops.review_queue IF NOT EXISTS;
+
+/* Indexes used by the flows */
+CREATE INDEX works_by_ol_id IF NOT EXISTS
+  ON booklist.core.works(ids.openlibrary);
+CREATE INDEX works_by_checked_at IF NOT EXISTS
+  ON booklist.core.works(checked_at, ids.openlibrary);

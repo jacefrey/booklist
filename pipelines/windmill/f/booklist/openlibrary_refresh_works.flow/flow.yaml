@@ -1,0 +1,61 @@
+# Monthly: re-check the works whose Open Library data is oldest, one at a
+# time, one second apart (Open Library's rate limits).
+# DRAFT: not yet run.
+summary: Open Library - refresh oldest works
+description: >-
+  Finds the works in core.works checked longest ago and runs
+  openlibrary_fetch_work for each, sequentially.
+value:
+  modules:
+    - id: due
+      summary: Works due for a re-check
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          params:
+            type: javascript
+            expr: '({batch_size: flow_input.batch_size})'
+          statement:
+            type: static
+            value: |
+              SELECT RAW w.ids.openlibrary
+              FROM booklist.core.works AS w
+              WHERE w.ids.openlibrary IS NOT MISSING
+                AND (w.checked_at IS MISSING
+                     OR w.checked_at < DATE_ADD_STR(NOW_STR(), -30, "day"))
+              ORDER BY w.checked_at
+              LIMIT $batch_size
+
+    - id: each_work
+      summary: Fetch each work in turn
+      value:
+        type: forloopflow
+        iterator:
+          type: javascript
+          expr: results.due
+        parallel: false
+        skip_failures: true
+        modules:
+          - id: fetch_one
+            sleep:
+              type: static
+              value: 1
+            value:
+              type: flow
+              path: f/booklist/openlibrary_fetch_work
+              input_transforms:
+                work_id:
+                  type: javascript
+                  expr: flow_input.iter.value
+
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  properties:
+    batch_size:
+      type: integer
+      default: 500
