@@ -4,8 +4,9 @@ Instructions for Claude Code sessions working in this repository.
 
 ## This repository is public
 
-Commit **code only**. Never commit, quote in code or comments, or write into
-commit messages:
+Commit **code and public-safe documentation** (design notes and research go in
+`docs/`; see `docs/README.md`). Never commit, quote in code, comments or docs,
+or write into commit messages:
 
 - input workbooks (`*.xlsx`) or any personal data from them (reading status,
   purchase history, personal notes)

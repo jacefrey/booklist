@@ -62,6 +62,8 @@ Works not found in Open Library get a provisional `BK…` ID.
 | `booklist/forms.py` | form classification |
 | `booklist/form_overrides.py` | hand classifications of well-known works |
 
+Design notes and research are in [`docs/`](docs/).
+
 The `dags/`, `tests/`, `.astro/` and `Dockerfile` files are an Astronomer
 (Airflow) scaffold for a future scheduled pipeline; they are not used yet.
 
