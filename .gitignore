@@ -9,3 +9,16 @@ airflow-webserver.pid
 webserver_config.py
 airflow.cfg
 airflow.db
+
+# booklist data: personal or regenerated; never committed
+*.xlsx
+*.xls
+*.pkl
+*.csv
+data/
+master/
+ol-cache/
+cache/
+out/
+reading-history*
+*reading-history*
