@@ -91,12 +91,13 @@ def capella(cfg, api, wm):
     p = f"{o}/projects/{project}"
 
     cl = c["cluster"]
+    free = cl.get("tier", "free") == "free"
     clusters = api.get(f"{p}/clusters", params={"perPage": 100})["data"]
     cluster = next((x for x in clusters if x["name"] == cl["name"]), None)
     if cluster:
         log(f"  cluster {cl['name']}: exists ({cluster['currentState']})")
         cluster_id = cluster["id"]
-    else:
+    elif free:
         log(f"  cluster {cl['name']}: creating (free tier, {cl['provider']} {cl['region']})")
         r = api.post(
             f"{p}/clusters/freeTier",
@@ -106,9 +107,28 @@ def capella(cfg, api, wm):
         if not r:
             return log("  (dry run stops here: the cluster doesn't exist yet)")
         cluster_id = r["id"]
+    else:
+        n = cl["node"]
+        log(f"  cluster {cl['name']}: creating (paid, one node {n['cpu']} CPU / {n['ram']} GB,"
+            f" {cl['provider']} {cl['region']})")
+        r = api.post(f"{p}/clusters", {
+            "name": cl["name"],
+            "cloudProvider": {"type": cl["provider"], "region": cl["region"], "cidr": cl["cidr"]},
+            "serviceGroups": [{
+                "node": {"compute": {"cpu": n["cpu"], "ram": n["ram"]},
+                         "disk": {"storage": n["storage"], "type": n["disk"], "iops": n["iops"]}},
+                "numOfNodes": 1, "services": cl["services"]}],
+            "availability": {"type": "single"},
+            "support": {"plan": cl["plan"], "timezone": "PT"},
+        })
+        if not r:
+            return log("  (dry run stops here: the cluster doesn't exist yet)")
+        cluster_id = r["id"]
     k = f"{p}/clusters/{cluster_id}"
 
-    cluster = wait_healthy(api, f"{p}/clusters/freeTier/{cluster_id}")
+    cluster = wait_healthy(api, f"{p}/clusters/freeTier/{cluster_id}" if free else k)
+    if not free:
+        data_api(api, k, cl.get("data_api", False))
 
     buckets = api.get(f"{k}/buckets")["data"]
     bucket = next((b for b in buckets if b["name"] == c["bucket"]), None)
@@ -117,7 +137,10 @@ def capella(cfg, api, wm):
         bucket_id = bucket["id"]
     else:
         log(f"  bucket {c['bucket']}: creating")
-        r = api.post(f"{k}/buckets/freeTier", {"name": c["bucket"]})
+        r = api.post(f"{k}/buckets/freeTier", {"name": c["bucket"]}) if free else \
+            api.post(f"{k}/buckets", {"name": c["bucket"], "type": "couchbase",
+                                      "storageBackend": "couchstore", "replicas": 0,
+                                      "memoryAllocationInMb": c.get("bucket_ram_mb", 1024)})
         # Capella bucket IDs are the base64 of the bucket name.
         bucket_id = (r and r.get("id")) or base64.b64encode(c["bucket"].encode()).decode()
     b = f"{k}/buckets/{bucket_id}"
@@ -157,33 +180,58 @@ def capella(cfg, api, wm):
             log(f"  allowed address {a['cidr']}: adding")
             api.post(f"{k}/allowedcidrs", {"cidr": a["cidr"], "comment": a.get("comment", "")})
 
-    # Database user. A new password is made only when the user is new or
+    # Database users. A new password is made only when the user is new or
     # Windmill has lost its copy; otherwise both stay as they are.
     users = api.get(f"{k}/users", params={"perPage": 100})["data"]
-    user = next((u for u in users if u["name"] == c["database_user"]), None)
-    var = cfg["windmill"]["password_variable"]
-    if not wm:
-        log(f"  database user {c['database_user']}: skipped (needs Windmill to hold its password)")
-    elif user and wm.exists(f"/variables/exists/{var}"):
-        log(f"  database user {c['database_user']}: exists, Windmill has its password")
-    else:
-        if user:
-            # Windmill has lost the password: replace the user with a new one.
-            log(f"  database user {c['database_user']}: replacing (Windmill has no password)")
-            api.call("DELETE", f"{k}/users/{user['id']}", write=True)
-        else:
-            log(f"  database user {c['database_user']}: creating")
-        password = new_password()
-        api.post(f"{k}/users", {
-            "name": c["database_user"], "password": password,
-            "access": [{"privileges": ["data_reader", "data_writer"],
-                        "resources": {"buckets": [{"name": c["bucket"]}]}}]})
-        wm.set_variable(var, password, "Capella password for the windmill database user")
+    w = cfg["windmill"]
+    for name, var in [(c["database_user"], w["password_variable"]),
+                      (c.get("bootstrap_user"), w.get("bootstrap_password_variable"))]:
+        if name and var:
+            database_user(api, k, wm, c["bucket"], users, name, var)
 
     conn = cluster.get("connectionString", "") if cluster else ""
     if conn and not conn.startswith("couchbase"):
         conn = "couchbases://" + conn
     return conn
+
+
+def database_user(api, k, wm, bucket, users, name, var):
+    user = next((u for u in users if u["name"] == name), None)
+    if not wm:
+        return log(f"  database user {name}: skipped (needs Windmill to hold its password)")
+    if user and wm.exists(f"/variables/exists/{var}"):
+        return log(f"  database user {name}: exists, Windmill has its password")
+    if user:
+        # Windmill has lost the password: replace the user with a new one.
+        log(f"  database user {name}: replacing (Windmill has no password)")
+        api.call("DELETE", f"{k}/users/{user['id']}", write=True)
+    else:
+        log(f"  database user {name}: creating")
+    password = new_password()
+    api.post(f"{k}/users", {
+        "name": name, "password": password,
+        "access": [{"privileges": ["data_reader", "data_writer"],
+                    "resources": {"buckets": [{"name": bucket}]}}]})
+    wm.set_variable(var, password, f"Capella password for the {name} database user")
+
+
+def data_api(api, k, want):
+    """Turn the Data API on or off to match the config, and wait for it."""
+    if api.dry_run:
+        return log(f"  data API: would be turned {'on' if want else 'off'} if needed")
+    cur = api.get(f"{k}/dataAPI")
+    if bool(cur.get("enabled")) == want and cur.get("state") in ("enabled", "disabled"):
+        return log(f"  data API: {'on' if want else 'off'} ({cur.get('connectionString') or '-'})")
+    log(f"  data API: turning {'on' if want else 'off'}")
+    api.call("PUT", f"{k}/dataAPI", json={"enableDataApi": want, "enableNetworkPeering": False},
+             write=True, ok=(202, 204))
+    for _ in range(90):
+        time.sleep(20)
+        cur = api.get(f"{k}/dataAPI")
+        if cur.get("state") in ("enabled", "disabled") and bool(cur.get("enabled")) == want:
+            return log(f"  data API: {cur['state']} ({cur.get('connectionString') or '-'})")
+        log(f"  waiting for the data API ({cur.get('state')})...")
+    raise SystemExit("data API still changing; re-run later")
 
 
 def wait_healthy(api, path, timeout_s=1800):

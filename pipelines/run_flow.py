@@ -2,15 +2,18 @@
 
 Python steps run here, by importing the script and calling main(); this is
 where the slow work against outside APIs happens, without using Windmill
-executions. Steps that call f/booklist/capella_query are sent to Windmill as
-single jobs, so the database password never leaves it; large `docs` and
-`links` lists are split into batches. Input expressions are evaluated with
-Node, as Windmill does.
+executions. Steps that call f/booklist/capella_query go to the cluster's
+Data API (HTTPS; config.yaml `data_api`), logged in by this session's
+network proxy as the bootstrap database user, so the password never passes
+through here. With --db windmill they are sent to Windmill as single jobs
+instead. Large `docs`, `links` and `keys` lists are split into batches.
+Input expressions are evaluated with Node, as Windmill does.
 
     python pipelines/run_flow.py f/booklist/author_master [--args '{"x": 1}']
 
-Needs WINDMILL_TOKEN (or the session's network secret) for the database
-steps. A `$var:` input is read from Windmill, except secret variables
+Needs the session's network secrets (or WINDMILL_TOKEN and CAPELLA_API_KEY):
+the Capella Management API finds the Data API address; Windmill holds the
+variables. A `$var:` input is read from Windmill, except secret variables
 (config.yaml `secret_variables`), which get a placeholder: this session's
 network proxy adds those keys itself (ISBNdb).
 """
@@ -71,6 +74,56 @@ def variable(path):
     return r.json()
 
 
+def data_api_host():
+    """The cluster's Data API address, from the Capella Management API."""
+    c = CFG["capella"]
+    api = requests.Session()
+    api.headers["Authorization"] = f"Bearer {os.environ.get('CAPELLA_API_KEY') or 'set-by-proxy'}"
+    base = "https://cloudapi.cloud.couchbase.com/v4/organizations"
+    get = lambda url: api.get(url, timeout=60).json()["data"]
+    o = f"{base}/{get(base)[0]['id']}"
+    p = f"{o}/projects/" + next(x["id"] for x in get(f"{o}/projects") if x["name"] == c["project"])
+    k = f"{p}/clusters/" + next(x["id"] for x in get(f"{p}/clusters") if x["name"] == c["cluster"]["name"])
+    d = api.get(f"{k}/dataAPI", timeout=60).json()
+    if not d.get("enabled"):
+        raise SystemExit("the cluster's Data API is off: set data_api in config.yaml and deploy, or use --db windmill")
+    return d["connectionString"].rstrip("/")
+
+
+def query_direct(statement, params):
+    body = {"statement": statement, "timeout": "600s",
+            **{f"${k}": v for k, v in (params or {}).items()}}
+    for attempt in range(3):
+        try:
+            r = session.post(f"{DB['host']}/_p/query/query/service", json=body, timeout=700,
+                             headers={"Authorization": None, "Accept": "application/json"})
+        except requests.RequestException as e:
+            r = e
+        if not isinstance(r, Exception) and r.status_code < 500:
+            break
+        if attempt == 2:
+            raise SystemExit(f"Data API query failed: {getattr(r, 'text', r)!s:.1500}")
+        time.sleep(10)
+    out = r.json() if r.content else {}
+    if r.status_code != 200 or out.get("status") != "success":
+        raise SystemExit(f"Data API query failed: HTTP {r.status_code}: {json.dumps(out.get('errors') or r.text)[:1500]}")
+    return out.get("results") or []
+
+
+def query_windmill(args, params):
+    for attempt in range(3):
+        r = session.post(f"{WM}/jobs/run_wait_result/p/{CAPELLA_QUERY}",
+                         json={**args, "params": params}, timeout=600)
+        if r.status_code == 200:
+            return r.json() or []
+        if attempt == 2 or r.status_code < 500:
+            raise SystemExit(f"capella_query failed: HTTP {r.status_code}: {r.text[:1500]}")
+        time.sleep(10)
+
+
+DB = {"via": "data-api", "host": None}
+
+
 def capella(args):
     params = args.get("params") or {}
     key = next((k for k in SPLIT if isinstance(params.get(k), list) and len(params[k]) > BATCH), None)
@@ -78,15 +131,8 @@ def capella(args):
                if key else [params])
     rows = []
     for p in batches:
-        for attempt in range(3):
-            r = session.post(f"{WM}/jobs/run_wait_result/p/{CAPELLA_QUERY}",
-                             json={**args, "params": p}, timeout=600)
-            if r.status_code == 200:
-                break
-            if attempt == 2 or r.status_code < 500:
-                raise SystemExit(f"capella_query failed: HTTP {r.status_code}: {r.text[:1500]}")
-            time.sleep(10)
-        rows += r.json() or []
+        rows += (query_direct(args["statement"], p) if DB["via"] == "data-api"
+                 else query_windmill(args, p))
     return rows
 
 
@@ -110,7 +156,7 @@ def run(path, flow_input):
         ctx = {"flow_input": fi, "results": results}
         if v["type"] == "script" and v["path"] == CAPELLA_QUERY:
             out = capella(inputs(v.get("input_transforms"), ctx, remote=True))
-            where = "Windmill"
+            where = "Data API" if DB["via"] == "data-api" else "Windmill"
         elif v["type"] == "script":
             out = local(v["path"], inputs(v.get("input_transforms"), ctx, remote=False))
             where = "here"
@@ -130,7 +176,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("flow", help="flow path, e.g. f/booklist/author_master")
     ap.add_argument("--args", default="{}", help="flow input as JSON")
+    ap.add_argument("--db", choices=["data-api", "windmill"], default="data-api",
+                    help="where database steps run (default: the cluster's Data API)")
     a = ap.parse_args()
+    DB["via"] = a.db
+    if a.db == "data-api":
+        DB["host"] = data_api_host()
     out = run(a.flow, json.loads(a.args))
     print(json.dumps(out)[:500])
 

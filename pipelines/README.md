@@ -26,7 +26,7 @@ so it also works with Windmill's `wmill sync` command.
 | `windmill/f/booklist/isbn_resolve.flow/` | For review items without a decision or proposal: searches ISBNdb by title and author (`isbndb_search.py`), looks the matching ISBNs up in Open Library (`openlibrary_works_by_isbn.py`), and proposes the work most of them point to (`isbn_match_decide.py`). Caches answers in `raw.isbndb` and `raw.openlibrary`; writes `ops.match_proposals` and `ops.ol_corrections`; changes nothing in core. |
 | `windmill/f/booklist/author_master.flow/` | Gives each of our authors the Open Library author ID most of their works carry (`openlibrary_work_authors.py`, `author_master_decide.py`), stores `core.authors` and links works to them, checks every work against its author (`ops.author_checks`), records duplicate Open Library authors (`ops.ol_corrections`), and proposes works by author where a work has the wrong author or none, or ISBNs conflict (`author_resolve.py`; `ops.match_proposals`, method `author`). |
 | `windmill/f/booklist/author_crosswalk.flow/` | Links each author to IDs in other sources (Wikidata, VIAF, LC, GND, ISNI, BnF, WorldCat Entities, Goodreads, LibraryThing) in `core.author_ids`, from Open Library author records (`openlibrary_authors.py`) and Wikidata items that link the author's Open Library key (`wikidata_authors_by_ol.py`); rows built by `author_crosswalk_decide.py`. |
-| `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps are sent to Windmill as jobs (large lists in batches). For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
+| `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps go to the cluster's Data API (or, with `--db windmill`, to Windmill as jobs), large lists in batches. For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
 | `research/authority_benchmark.py` | One-off research: checks a sample of our prize books against library authorities (Library of Congress, VIAF, WorldCat Entities, BnF, GND, ISNI, Wikidata, Open Library). Not deployed to Windmill. See `docs/research/2026-12-29-authority-benchmark.md`. |
 | `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
 | `windmill/f/booklist/openlibrary_refresh_works.flow/` | Finds the works checked longest ago (none within 30 days) and passes them to the flow above as one batch. |
@@ -61,8 +61,8 @@ you create any other way.
    Give them to `deploy.py` as `CAPELLA_API_KEY` and `WINDMILL_TOKEN`, or
    store them in the environment's secret store. Never commit them.
 2. **Preview:** `python pipelines/deploy.py --dry-run`
-3. **Apply:** `python pipelines/deploy.py`. A new free-tier cluster takes
-   several minutes to deploy; the script waits for it.
+3. **Apply:** `python pipelines/deploy.py`. A new cluster takes
+   several minutes to deploy (the Data API about 6 more); the script waits.
 4. **Test:** run `f/booklist/openlibrary_fetch_works` with `["OL45804W"]` through
    the Windmill API or UI, then check `raw.openlibrary` and `core.works`.
 
@@ -114,11 +114,22 @@ Windmill counts one execution per second of a job's run time, so the first
 full passes over every work (thousands of calls to Open Library at about one
 a second) would use most of the free plan's monthly 1,000. `run_flow.py`
 runs the same flow files from any machine that can reach the outside APIs:
-Python steps run there, and only the database steps go to Windmill, about
-2 executions per 1,000 documents, so the database password stays in
-Windmill. A direct database connection from a Claude Code cloud session
-isn't possible: its network allows HTTPS on port 443 only, and Capella's
-HTTP Data API is a paid add-on.
+Python steps run there, and the database steps go to the cluster's Data API
+(HTTPS on port 443) as the `bootstrap` database user, using no Windmill
+executions. `--db windmill` sends them to Windmill instead, about 2
+executions per 1,000 documents. `load_master_v2.py` works the same way.
+
+The Data API is a paid-cluster feature, billed per hour while it is on plus
+per GiB; `capella.cluster.data_api` in `config.yaml` turns it on or off
+through `deploy.py`. The bootstrap user's password is made by `deploy.py`
+and kept in the Windmill secret variable
+`f/booklist/capella_bootstrap_password`. A Claude Code cloud session gets it
+as a network secret (basic auth) for the Data API host, entered once by a
+person, so the password never appears in the session.
+
+Upgrading a Capella organization from the free tier to paid deletes its
+free-tier cluster and its data (2026-12-29). `cluster.tier` is `paid` since:
+one node, 2 CPU / 8 GB, Basic support plan.
 
 The full `author_master` pass cost about 50 executions this way, against
 about 300 inside Windmill. Ongoing, scheduled work (refreshing a batch of
