@@ -254,6 +254,16 @@ def windmill_setup(cfg, wm):
         wm.post("/resources/type/create", body)
 
 
+def windmill_secret_placeholders(cfg, wm):
+    for v in cfg["windmill"].get("secret_variables", []):
+        if wm.exists(f"/variables/exists/{v['path']}"):
+            log(f"  variable {v['path']}: exists")
+        else:
+            log(f"  variable {v['path']}: creating with a placeholder; set its value in Windmill")
+            wm.post("/variables/create", {"path": v["path"], "value": "set-me", "is_secret": True,
+                                          "description": v["description"]})
+
+
 def windmill_resource(cfg, wm, conn):
     c = cfg["windmill"]
     if not conn:
@@ -354,6 +364,7 @@ def main():
         token = os.environ.get("WINDMILL_TOKEN") or "set-by-proxy"
         wm = Windmill(Api(WINDMILL_API, token, args.dry_run), cfg["windmill"]["workspace"])
         windmill_setup(cfg, wm)
+        windmill_secret_placeholders(cfg, wm)
 
     conn = None
     if args.only != "windmill":
