@@ -86,19 +86,41 @@ def members_by_work(author, works):
     return out
 
 
-def cluster(author, works):
+def verdicts_for(author):
+    """ISBN arbiter verdicts for this author: {"<source>:<isbn>": verdict doc}."""
+    try:
+        rows = q("SELECT v.* FROM booklist.ops.isbn_verdicts AS v WHERE v.author_id = $a", {"a": author["id"]})
+    except Exception:  # the collection or its index may not exist yet
+        return {}
+    return {f"{v['source']}:{v['isbn']}": v for v in rows}
+
+
+OL_WRONG = ("ol_typo", "ol_wrong")
+VERDICT_TEXT = {"ol_typo": "Open Library's ISBN is mistyped (bad check digit)",
+                "ol_wrong": "Open Library has the wrong ISBN",
+                "source_wrong": "the other source is wrong", "same_book": "the same book",
+                "undecided": "undecided"}
+
+
+def cluster(author, works, verdicts=None):
+    """verdicts (from the ISBN arbiter) settle the disputed ISBNs: Open Library's ISBN dropped from
+    its record (ol_typo, ol_wrong); the other source's record joined (same_book) or kept out."""
+    verdicts = verdicts or {}
+    drop = {(o, v["isbn"]): v for v in verdicts.values() if v["verdict"] in OL_WRONG for o in v["ol_records"]}
     members = members_by_work(author, works)
     u = Union()
     for m in members:
         u.find(m["id"])
-        for i in m["rec"]["isbn"]:
+        m["isbns"] = [i for i in m["rec"]["isbn"] if (m["id"], i) not in drop]
+        m["dropped"] = [drop[(m["id"], i)] for i in m["rec"]["isbn"] if (m["id"], i) in drop]
+        for i in m["isbns"]:
             u.join(m["id"], f"isbn:{i}")
     groups = {}
     for m in members:
         groups.setdefault(u.find(m["id"]), []).append(m)
     eds = []
     for ms in groups.values():
-        isbns = sorted({i for m in ms for i in m["rec"]["isbn"]})
+        isbns = sorted({i for m in ms for i in m["isbns"]})
         title = next((m["rec"]["title"] for m in ms if m["src"] == "openlibrary" and m["rec"].get("title")),
                      next((m["rec"]["title"] for m in ms if m["rec"].get("title")), None))
         extra, rejected = [], []
@@ -114,7 +136,12 @@ def cluster(author, works):
                 # a different title is a translation's when the record credits our author;
                 # with another author too, the source has given the ISBN to another book
                 ok = same or ours or not names
-                m = {"id": f"{s}:{i}", "src": s, "rec": r, "isbn": i, "title_differs": not same}
+                v = verdicts.get(f"{s}:{i}")
+                if v and v["verdict"] == "same_book":
+                    ok = True
+                elif v:
+                    ok = False
+                m = {"id": f"{s}:{i}", "src": s, "rec": r, "isbn": i, "title_differs": not same, "verdict": v}
                 (extra if ok else rejected).append(m)
         eds.append({"members": ms + extra, "rejected": rejected, "isbns": isbns,
                     "works": sorted({m["work"]["id"] for m in ms}), "work": ms[0]["work"]})
@@ -150,12 +177,18 @@ def golden(author, ed):
     if len(ol) > 1:
         notes.append(f"{len(ol)} Open Library records: {', '.join(m['id'].split(':', 1)[1] for m in ol)}")
     for r in ed["rejected"]:
-        notes.append(f"{W.LABELS[r['src']]} gives ISBN {r['isbn']} to another book: \"{r['rec']['title']}\"")
+        v = r.get("verdict")
+        notes.append(f"{W.LABELS[r['src']]} gives ISBN {r['isbn']} to another book: \"{r['rec']['title']}\""
+                     + (f" (ISBN arbiter: {VERDICT_TEXT[v['verdict']]})" if v else ""))
+    for m in ed["members"]:
+        for v in m.get("dropped") or []:
+            notes.append(f"ISBN {v['isbn']} taken off Open Library {m['id'].split(':', 1)[1]}: "
+                         f"{VERDICT_TEXT[v['verdict']]}, it is \"{v['other_title']}\"")
     early = [m for m in ol if m["rec"].get("year") and wy and m["rec"]["year"] < wy]
     for m in early:
         notes.append(f"Open Library {m['id'].split(':', 1)[1]} is dated {m['rec'].get('date')}, before the work ({wy}); not used")
     for m in ed["members"]:
-        if m.get("title_differs"):
+        if m.get("title_differs") and not m.get("verdict"):
             notes.append(f"{W.LABELS[m['src']]} titles it \"{m['rec']['title']}\" (a translated title?)")
     if len(ed["works"]) > 1:
         notes.append(f"filed under {len(ed['works'])} of our works")
@@ -186,10 +219,11 @@ def assign_ids(eds):
         taken.add(e["hub"])
 
 
-def build(author, works):
+def build(author, works, verdicts=None):
+    """verdicts: None reads the ISBN arbiter's from the database; {} builds without them."""
     for w in works:
         w.setdefault("golden", WX.golden_work(author, w))
-    eds = cluster(author, works)
+    eds = cluster(author, works, verdicts_for(author) if verdicts is None else verdicts)
     for e in eds:
         e["golden"], e["notes"], e["contributors"] = golden(author, e)
     assign_ids(eds)
@@ -240,14 +274,14 @@ def save(author, eds):
     return {"editions": len(core), "represents": len(reps), "embodiment": len(emb), "stale_removed": len(stale)}
 
 
-def load(name):
+def load(name, verdicts=None):
     """The author, works and edition hub, from the vault."""
     http = requests.Session()
     http.headers.update({"User-Agent": V.USER_AGENT, "Accept": "application/sparql-results+json"})
     stats = {"cached": 0, "fetched": 0, "new": 0, "changed": 0, "failed": 0}
     author = WX.our_author(name)
     works = WX.gather(author, SimpleNamespace(max_age_days=None), AX.Fetcher(src=W), http, stats)
-    return author, works, build(author, works), stats
+    return author, works, build(author, works, verdicts), stats
 
 
 def main():

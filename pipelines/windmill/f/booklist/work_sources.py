@@ -7,15 +7,31 @@ Identifiers are `<scheme>:<value>`, as for authors (vault_sources.py):
 - isbndb:978…        ISBNdb's record for an ISBN-13
 - lccat:978…         Library of Congress catalogue records for an ISBN-13 (SRU, MARC XML)
 
+ISBN witnesses (isbn_arbiter.py), each keyed by ISBN-13:
+- gbooks:978…        Google Books volumes for the ISBN (only those carrying it count)
+- libris:978…        LIBRIS (Swedish union catalogue) records
+- dnb:978…           German National Library (SRU, Dublin Core)
+- bnfcat:978…        BnF catalogue (SRU, Dublin Core)
+- ia:978…            Internet Archive items with that ISBN in their metadata
+- ol-isbn:978…       Open Library search: every work with an edition carrying the ISBN
+Searches for a work's other editions, keyed by a normalised query:
+- isbndb-title:<title>          ISBNdb title search
+- gbooks-search:<title>|<author> Google Books title and author search
+And isbnrange:current, ISBN International's range message (for hyphenation
+and the publisher's registrant prefix).
+
 Every parser returns plain attributes (see `work()` and `edition()`), plus
 `links`: identifiers the record says it is the same as, or is related to.
 """
 import re
+from urllib.parse import quote
 
 from f.booklist import vault_sources as V
 
 LABELS = {"booklist": "Booklist", "openlibrary": "Open Library", "wikidata": "Wikidata",
           "isbndb": "ISBNdb", "lccat": "LC catalogue", "lc": "Library of Congress", "bnf": "BnF",
+          "gbooks": "Google Books", "libris": "LIBRIS", "dnb": "DNB", "bnfcat": "BnF catalogue",
+          "ia": "Internet Archive", "ol-isbn": "Open Library search",
           "goodreads_work": "Goodreads", "librarything_work": "LibraryThing", "oclc_work": "OCLC work"}
 
 # Wikidata work properties: identifiers, then attributes.
@@ -23,8 +39,12 @@ WD_WORK_IDS = {"P648": "openlibrary", "P244": "lc", "P268": "bnf", "P8383": "goo
                "P1085": "librarything_work", "P5331": "oclc_work"}
 
 ENDPOINTS = {"openlibrary": "ol:work-record", "ol-editions": "ol:work-editions", "wikidata": "wd:entity",
-             "isbndb": "isbndb:book", "lccat": "lc:catalog-isbn"}
-ACCEPT = {"lccat": "application/xml"}
+             "isbndb": "isbndb:book", "lccat": "lc:catalog-isbn", "gbooks": "gbooks:isbn",
+             "libris": "libris:isbn", "dnb": "dnb:isbn", "bnfcat": "bnfcat:isbn", "ia": "ia:isbn",
+             "ol-isbn": "ol:isbn-records", "isbndb-title": "isbndb:title-search", "gbooks-search": "gbooks:search",
+             "isbnrange": "isbn:ranges"}
+ACCEPT = {"lccat": "application/xml", "dnb": "application/xml", "bnfcat": "application/xml",
+          "isbnrange": "application/xml"}
 
 
 def url(scheme, value):
@@ -34,6 +54,31 @@ def url(scheme, value):
         return f"https://openlibrary.org/works/{value}/editions.json?limit=1000"
     if scheme == "isbndb":
         return f"https://api2.isbndb.com/book/{value}"
+    if scheme == "gbooks":
+        return f"https://www.googleapis.com/books/v1/volumes?q=isbn:{value}&maxResults=20"
+    if scheme == "gbooks-search":
+        t, _, a = value.partition("|")
+        return ("https://www.googleapis.com/books/v1/volumes?maxResults=40&q="
+                + quote(f'intitle:"{t}"' + (f' inauthor:"{a}"' if a else "")))
+    if scheme == "libris":
+        return f"https://libris.kb.se/xsearch?query=isbn:{value}&format=json&n=20"
+    if scheme == "dnb":
+        return ("https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&maximumRecords=10"
+                f"&recordSchema=oai_dc&query=num%3D{value}")
+    if scheme == "bnfcat":
+        return ("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&maximumRecords=10"
+                f"&recordSchema=dublincore&query=" + quote(f'bib.isbn adj "{value}"'))
+    if scheme == "ia":
+        return ("https://archive.org/advancedsearch.php?rows=20&output=json&q=" + quote(f"isbn:{value}")
+                + "".join(f"&fl[]={f}" for f in ("identifier", "title", "creator", "publisher", "date", "isbn",
+                                                  "imagecount")))
+    if scheme == "ol-isbn":
+        return (f"https://openlibrary.org/search.json?isbn={value}&limit=20"
+                "&fields=key,title,author_name,author_key,first_publish_year")
+    if scheme == "isbndb-title":
+        return f"https://api2.isbndb.com/books/{quote(value)}?page=1&pageSize=100&column=title"
+    if scheme == "isbnrange":
+        return "https://www.isbn-international.org/export_rangemessage.xml"
     if scheme == "lccat":
         return ("https://lx2.loc.gov/sru/lcdb?version=1.1&operation=searchRetrieve&maximumRecords=10"
                 f"&recordSchema=marcxml&query=bath.isbn%3D{value}")
@@ -71,6 +116,51 @@ ISBN_GROUPS = [("97865", "pt"), ("97885", "pt"), ("978972", "pt"), ("978989", "p
 
 def isbn_language(isbn):
     return next((l for p, l in ISBN_GROUPS if isbn and isbn.startswith(p)), None)
+
+
+def valid_isbn(raw):
+    """Is this ISBN, as written, well formed with a correct check digit?"""
+    s = re.sub(r"[^0-9Xx]", "", str(raw or "")).upper()
+    if len(s) == 10 and s[:9].isdigit() and (s[9].isdigit() or s[9] == "X"):
+        return sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(s)) % 11 == 0
+    if len(s) == 13 and s.isdigit():
+        return sum(int(d) * (1 if i % 2 == 0 else 3) for i, d in enumerate(s)) % 10 == 0
+    return False
+
+
+def isbn10(i13):
+    if not i13 or not i13.startswith("978") or len(i13) != 13:
+        return None
+    core = i13[3:12]
+    c = (11 - sum((10 - i) * int(d) for i, d in enumerate(core)) % 11) % 11
+    return core + ("X" if c == 10 else str(c))
+
+
+def parse_ranges(xml):
+    """ISBN International's range message: [(prefix digits, agency, [(lo, hi, length)])]."""
+    out = []
+    for g in re.findall(r"<Group>(.*?)</Group>", xml or "", re.S):
+        pre = re.search(r"<Prefix>(.*?)</Prefix>", g).group(1)
+        agency = re.search(r"<Agency>(.*?)</Agency>", g).group(1)
+        rules = [(int(lo), int(hi), int(n)) for lo, hi, n in
+                 re.findall(r"<Range>(\d+)-(\d+)</Range>\s*<Length>(\d+)</Length>", g)]
+        out.append((pre.replace("-", ""), agency, rules))
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+def split_isbn(i13, ranges):
+    """(hyphenated ISBN, registrant prefix, agency), or (None, None, None)."""
+    for pre, agency, rules in ranges or []:
+        if i13 and i13.startswith(pre):
+            rest = i13[len(pre):]
+            n = int(rest[:7].ljust(7, "0"))
+            ln = next((L for lo, hi, L in rules if lo <= n <= hi), 0)
+            if not ln:
+                return None, None, agency
+            reg = rest[:ln]
+            p = f"{pre[:3]}-{pre[3:]}"
+            return f"{p}-{reg}-{rest[ln:-1]}-{rest[-1]}", f"{p}-{reg}", agency
+    return None, None, None
 
 
 def isbn13(x):
@@ -313,3 +403,96 @@ def parse_lccat(xml, isbn=None):
     a["lccn"] = [v.strip() for f in marc(pick, "010") for c, v in f if c == "a"]
     a["oclc"] = [re.sub(r"\D", "", v) for f in marc(pick, "035") for c, v in f if c == "a" and "OCoLC" in v]
     return a
+
+
+# ---------------------------------------------------------------- ISBN witnesses
+
+def witness(src, ident, title=None, authors=None, publisher=None, year_=None, pages=None, isbns=None):
+    return {"src": src, "id": ident, "title": norm(title) if title else None,
+            "authors": [a for a in (authors or []) if a], "publisher": publisher, "year": year(year_),
+            "pages": pages, "isbns": sorted({i for i in map(isbn13, isbns or []) if i})}
+
+
+def _list(v):
+    return v if isinstance(v, list) else ([v] if v else [])
+
+
+def parse_gbooks(body, isbn=None):
+    """Volumes that carry the ISBN (Google's ISBN search also returns near matches)."""
+    out = []
+    for v in (body or {}).get("items", []) if isinstance(body, dict) else []:
+        i = v.get("volumeInfo", {})
+        ids = [x.get("identifier") for x in i.get("industryIdentifiers", [])]
+        isbns = {isbn13(x) for x in ids if x and re.fullmatch(r"[0-9Xx]{10}|\d{13}", x)}
+        if isbn and isbn not in isbns:
+            continue
+        out.append(witness("gbooks", f"gbooks:{v.get('id')}", " ".join(x for x in (i.get("title"), i.get("subtitle")) if x)
+                           if isbn is None else i.get("title"), i.get("authors"), i.get("publisher"),
+                           i.get("publishedDate"), i.get("pageCount"), list(isbns)))
+    return out
+
+
+def parse_libris(body, isbn=None):
+    out = []
+    for r in ((body or {}).get("xsearch") or {}).get("list", []) if isinstance(body, dict) else []:
+        isbns = _list(r.get("isbn"))
+        if isbn and isbns and isbn not in {isbn13(x) for x in isbns}:
+            continue
+        out.append(witness("libris", f"libris:{str(r.get('identifier', '')).rsplit('/', 1)[-1]}", r.get("title"),
+                           [V.direct_order(a) if "," in a else a for a in _list(r.get("creator"))],
+                           "; ".join(_list(r.get("publisher"))) or None, r.get("date"), None, isbns))
+    return out
+
+
+def parse_dc(xml, src, isbn=None):
+    """Dublin Core records in an SRU response (DNB, BnF catalogue)."""
+    out = []
+    for n, rec in enumerate(re.split(r"<(?:\w+:)?recordData>", xml or "")[1:]):
+        f = {}
+        for k, v in re.findall(r"<dc:(\w+)[^>]*>(.*?)</dc:\1>", rec, re.S):
+            f.setdefault(k, []).append(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", v)).strip())
+        isbns = [m for x in f.get("identifier", []) for m in re.findall(r"[0-9Xx-]{10,17}", x) if isbn13(m)]
+        if isbn and isbns and isbn not in {isbn13(x) for x in isbns}:
+            continue
+        title = (f.get("title") or [None])[0]
+        title = re.split(r" / ", title)[0] if title else None
+        authors = [re.sub(r"\s*\(.*?\)|\..*$", "", a) for a in f.get("creator", [])]
+        out.append(witness(src, f"{src}:{isbn}#{n + 1}", title,
+                           [V.direct_order(a) if "," in a else a for a in authors],
+                           "; ".join(f.get("publisher", [])) or None, (f.get("date") or [None])[0], None, isbns))
+    return out
+
+
+def parse_ia(body, isbn=None):
+    out = []
+    for d in ((body or {}).get("response") or {}).get("docs", []) if isinstance(body, dict) else []:
+        out.append(witness("ia", f"ia:{d.get('identifier')}", d.get("title"),
+                           [V.direct_order(a) if "," in a else a for a in _list(d.get("creator"))],
+                           "; ".join(_list(d.get("publisher"))) or None, d.get("date"), d.get("imagecount"),
+                           _list(d.get("isbn"))))
+    return out
+
+
+def parse_ol_isbn(body, isbn=None):
+    """Open Library works with an edition carrying the ISBN."""
+    out = []
+    for d in (body or {}).get("docs", []) if isinstance(body, dict) else []:
+        w = witness("ol-isbn", f"openlibrary:{ol_key(d.get('key'))}", d.get("title"), d.get("author_name"),
+                    None, d.get("first_publish_year"), None, [isbn] if isbn else [])
+        w["author_ids"] = [f"openlibrary:{k}" for k in d.get("author_key", [])]
+        out.append(w)
+    return out
+
+
+def parse_isbndb_search(body):
+    out = []
+    for b in (body or {}).get("books", []) if isinstance(body, dict) else []:
+        out.append(witness("isbndb", f"isbndb:{b.get('isbn13')}", b.get("title"), b.get("authors"), b.get("publisher"),
+                           b.get("date_published"), b.get("pages"), [b.get("isbn13"), b.get("isbn10")]))
+        out[-1]["format"] = b.get("binding")
+    return out
+
+
+WITNESSES = {"gbooks": parse_gbooks, "libris": parse_libris, "ia": parse_ia, "ol-isbn": parse_ol_isbn,
+             "dnb": lambda b, i=None: parse_dc(b, "dnb", i), "bnfcat": lambda b, i=None: parse_dc(b, "bnfcat", i)}
+

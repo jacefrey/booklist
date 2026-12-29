@@ -74,6 +74,8 @@ def main():
     main_ol = (author.get("ids") or {}).get("openlibrary")
     wd_author = next(iter(sorted(author["wd_ids"])), None)
     props, held = [], []
+    import edition_hub  # imports work_xref
+    verdicts = edition_hub.verdicts_for(author)
 
     def propose(source, kind, subject, text, **data):
         props.append({"k": f"{source}:{kind}:{subject}", "v": {"source": source, "kind": kind, "subject": subject,
@@ -177,6 +179,8 @@ def main():
                         f"{w.get('form')}, author {ol_id(wd_author) if wd_author else '?'}, published {gy}, Open Library "
                         f"{w['ol']}).", work=w["ol"], title=title, year=gy, form=w.get("form"),
                         quickstatements=[x for x in qs if x])
+            elif f["check"] in ("isbn_title", "isbn_author") and f["subject"] in verdicts:
+                continue  # settled by the ISBN arbiter, which queues its own corrections
             elif f["check"] not in ("isbn_dates", "edition_early", "edition_author", "year"):
                 held.append(f"{title}: {f['text']}")
 

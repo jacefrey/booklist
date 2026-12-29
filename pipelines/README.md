@@ -393,3 +393,37 @@ Danticat: 59 editions from 143 source records; 6 with duplicate Open Library
 records (one with four), 3 translations whose ISBNdb title is the translated
 one, 1 ISBN that ISBNdb gives to another book.
 
+### ISBN arbiter (2026-12-29)
+
+```sh
+python pipelines/isbn_arbiter.py --author "Philip Roth" [--dry-run]
+```
+
+Settles ISBNs that Open Library files under one of our editions while ISBNdb
+or the LC catalogue gives them to another book or title. Rules (the
+docstring has the weights):
+1. The source's own record: crediting our author, or the same title with no
+   other author, or a title in another script with the ISBN in another
+   language's group, is the same book. No lookups.
+2. Otherwise evidence is weighed: an ISBN Open Library holds with an invalid
+   check digit (a typo that the ISBN-13 conversion turns into someone
+   else's ISBN); where Open Library's record came from (bookseller import vs
+   library record or scan); page counts; the publisher's registrant prefix
+   (from ISBN International's range message); and witnesses by ISBN: Google
+   Books (only volumes carrying the ISBN), LC, LIBRIS, DNB, BnF catalogue,
+   Internet Archive, Wikidata, and other Open Library works holding it.
+3. For Open Library errors, the edition's own ISBN is searched for (ISBNdb
+   and Google Books title searches); only a single match is proposed.
+
+Verdicts (`ol_typo`, `ol_wrong`, `source_wrong`, `same_book`, `undecided`)
+go to `ops.isbn_verdicts`; `edition_hub.py` applies them (a wrong ISBN comes
+off the Open Library record, a same-book record joins the edition) and
+`work_upstream.py` stops holding the findings they settle. Corrections go to
+the upstream queue: `fix_isbn`, `remove_isbn`, `invalid_isbn` for Open
+Library, `wrong_record` for ISBNdb or LC. Google Books needs a key, held as
+a network secret (header `X-Goog-Api-Key`), never in code or config.
+
+Danticat: 3 disputes; the Crockett ISBN is Open Library's error (bookseller
+import, page count). Roth: 17; the Hatter Fox clash is an invalid ISBN-10
+on two Open Library records, and 3 invalid check digits were found in all.
+

@@ -37,6 +37,8 @@ ROUTES = {
     ("openlibrary", None): "openlibrary_edit",
     ("wikidata", "create_item"): "wikidata_create",
     ("wikidata", None): "wikidata_edit",
+    ("isbndb", None): "report_to_isbndb",       # ISBNdb's data-correction form
+    ("lccat", None): "report_to_lc",            # LC catalogue: a report to the cataloguing division
 }
 
 
@@ -63,6 +65,12 @@ def page(source, kind, subject, data):
             return f"https://openlibrary.org/isbn/{bare}"
         kinds = {"W": "works", "M": "books", "A": "authors"}
         return f"https://openlibrary.org/{kinds.get(bare[-1:], 'works')}/{bare}"
+    if source == "openlibrary" and data.get("edition"):
+        return f"https://openlibrary.org/books/{data['edition']}"
+    if source == "isbndb":
+        return f"https://isbndb.com/book/{bare}"
+    if source == "lccat":
+        return f"https://www.loc.gov/books/?q={bare}"
     if source == "viaf":
         return f"https://viaf.org/viaf/{bare}"
     if source == "wikidata":
