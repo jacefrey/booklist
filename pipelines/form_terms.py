@@ -66,19 +66,9 @@ def decision(work, term, rule, reason, by, status="accepted", source=None):
 
 
 def save(docs):
-    """MERGE: a new decision is inserted; an existing one keeps its status unless this is a person's
-    call (assign/remove), and every change is kept in history."""
-    for n in range(0, len(docs), 100):
-        q("MERGE INTO booklist.ops.decisions AS d USING $docs AS s ON KEY s.k "
-          "WHEN MATCHED THEN UPDATE "
-          "SET d.history = ARRAY_APPEND(IFMISSINGORNULL(d.history, []), "
-          "  {'status': d.status, 'rule': d.rule, 'reason': d.reason, 'by': d.decided_by, 'at': d.decided_at}), "
-          "d.status = CASE WHEN s.v.rule = 'form_terms.wikidata' AND d.status = 'rejected' THEN d.status "
-          "  ELSE s.v.status END, "
-          "d.rule = s.v.rule, d.reason = s.v.reason, d.decided_by = s.v.decided_by, d.decided_at = s.v.decided_at, "
-          "d.data = s.v.data "
-          "WHERE s.v.rule != 'form_terms.wikidata' OR d.rule = 'form_terms.wikidata' "
-          "WHEN NOT MATCHED THEN INSERT s.v", {"docs": docs[n:n + 100]})
+    """A new decision is inserted; a change keeps the earlier state in history; the Wikidata rule never
+    overrides a term the owner assigned or rejected (author_xref.save_decisions)."""
+    AX.save_decisions(docs)
 
 
 def wikidata(args):
@@ -99,7 +89,7 @@ def wikidata(args):
     hits = {}
     for n in range(0, len(ols), 100):
         chunk = ols[n:n + 100]
-        rows = WX.sparql(f"form-terms:{WX.digest(chunk)}", """SELECT ?ol ?w ?t ?p WHERE {
+        rows = WX.sparql(f"form-terms:{WX.digest(chunk + [qids])}", """SELECT ?ol ?w ?t ?p WHERE {
   VALUES ?ol { %s } VALUES ?t { %s } ?w wdt:P648 ?ol .
   { ?w wdt:P7937 ?t BIND("P7937" AS ?p) } UNION { ?w wdt:P31 ?t BIND("P31" AS ?p) }
   UNION { ?w wdt:P136 ?t BIND("P136" AS ?p) } }""" % (" ".join(f'"{x}"' for x in chunk), qids), http)

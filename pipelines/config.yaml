@@ -106,6 +106,12 @@ capella:
     - name: works_current_by_author
       keyspace: mart.works_current
       definition: CREATE INDEX works_current_by_author ON booklist.mart.works_current(author_id)
+    - name: works_current_by_title
+      keyspace: mart.works_current
+      definition: CREATE INDEX works_current_by_title ON booklist.mart.works_current(LOWER(display_title))
+    - name: works_current_by_ol
+      keyspace: mart.works_current
+      definition: CREATE INDEX works_current_by_ol ON booklist.mart.works_current(ids.openlibrary)
     - name: embodiment_by_work
       keyspace: vault.embodiment
       definition: CREATE INDEX embodiment_by_work ON booklist.vault.embodiment(work_id)

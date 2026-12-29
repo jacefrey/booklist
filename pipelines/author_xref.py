@@ -191,6 +191,30 @@ def find_author(name):
     return a
 
 
+# Decisions made by rules, not by the owner (bv_works ranks the owner's own above these).
+AUTO_RULES = ("author_decide.", "work_decide.form_", "form_terms.wikidata")
+
+
+def save_decisions(docs):
+    """Write decisions to ops.decisions without losing anyone's call. A new decision is inserted. An
+    existing one is updated only if something in it changes, and the earlier state goes into its
+    history. A rule never overrides the owner: a rule's rerun leaves alone a decision the owner made,
+    rejected or withdrew. The owner's own commands always update."""
+    auto = "(" + " OR ".join(f"s.v.rule LIKE '{r}%'" for r in AUTO_RULES) + ")"
+    auto_d = "(" + " OR ".join(f"d.rule LIKE '{r}%'" for r in AUTO_RULES) + ")"
+    for n in range(0, len(docs), 100):
+        q("MERGE INTO booklist.ops.decisions AS d USING $docs AS s ON KEY s.k "
+          "WHEN MATCHED THEN UPDATE "
+          "SET d.history = ARRAY_APPEND(IFMISSINGORNULL(d.history, []), "
+          "  {'status': d.status, 'rule': d.rule, 'reason': d.reason, 'data': d.data, 'by': d.decided_by, "
+          "   'at': d.decided_at}), "
+          "d.status = s.v.status, d.rule = s.v.rule, d.reason = s.v.reason, d.decided_by = s.v.decided_by, "
+          "d.decided_at = s.v.decided_at, d.data = s.v.data, d.finding = s.v.finding "
+          f"WHERE (d.status != s.v.status OR d.data != s.v.data OR d.rule != s.v.rule OR d.reason != s.v.reason) "
+          f"AND (NOT {auto} OR (d.status = 'accepted' AND {auto_d})) "
+          "WHEN NOT MATCHED THEN INSERT s.v", {"docs": docs[n:n + 100]})
+
+
 def parse_record(i, rec):
     scheme, value = i.split(":", 1)
     a = V.parse(scheme, rec["body"]) if rec["status"] == 200 else V.empty()

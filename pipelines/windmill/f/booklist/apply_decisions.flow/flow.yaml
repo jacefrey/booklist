@@ -29,7 +29,9 @@ value:
                 SELECT d.author_id, META(d).id AS dk,
                        SPLIT(d.data.`to`, ":")[1] AS ol_to, SPLIT(d.data.`from`, ":")[1] AS ol_from
                 FROM booklist.ops.decisions AS d
-                WHERE d.kind = "relink" AND d.status = "accepted" AND d.author_id IS VALUED
+                WHERE d.kind = "relink" AND d.status = "accepted"
+                  AND (d.data.effective_from IS NOT VALUED OR d.data.effective_from <= NOW_STR())
+                  AND (d.data.effective_until IS NOT VALUED OR NOW_STR() < d.data.effective_until) AND d.author_id IS VALUED
                   AND d.data.scheme = "openlibrary"
               ) AS s
               ON KEY s.author_id
@@ -55,7 +57,9 @@ value:
               USING (
                 SELECT d.work_id, META(d).id AS dk, d.data.`to` AS ol_to, d.data.`from` AS ol_from
                 FROM booklist.ops.decisions AS d
-                WHERE d.kind = "work_relink" AND d.status = "accepted" AND d.work_id IS VALUED
+                WHERE d.kind = "work_relink" AND d.status = "accepted"
+                  AND (d.data.effective_from IS NOT VALUED OR d.data.effective_from <= NOW_STR())
+                  AND (d.data.effective_until IS NOT VALUED OR NOW_STR() < d.data.effective_until) AND d.work_id IS VALUED
               ) AS s
               ON KEY s.work_id
               WHEN MATCHED THEN UPDATE SET
@@ -83,7 +87,9 @@ value:
                   ON y.author_id = d.author_id AND y.source = d.data.scheme
                  AND (y.source_id = SPLIT(d.data.`from`, ":")[1]
                       OR (y.source = "bnf" AND SUBSTR(y.source_id, 0, 8) = SPLIT(d.data.`from`, ":")[1]))
-                WHERE d.kind = "relink" AND d.status = "accepted" AND d.author_id IS VALUED
+                WHERE d.kind = "relink" AND d.status = "accepted"
+                  AND (d.data.effective_from IS NOT VALUED OR d.data.effective_from <= NOW_STR())
+                  AND (d.data.effective_until IS NOT VALUED OR NOW_STR() < d.data.effective_until) AND d.author_id IS VALUED
               ) AS s
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET x.`role` = "duplicate", x.duplicate_of = s.main_id, x.decision = s.dk
@@ -110,7 +116,9 @@ value:
                         "role": CASE WHEN d.data.scheme = "openlibrary" THEN "main" END,
                         "built_at": NOW_STR()} AS v
                 FROM booklist.ops.decisions AS d
-                WHERE d.kind IN ["relink", "add_id"] AND d.status = "accepted" AND d.author_id IS VALUED
+                WHERE d.kind IN ["relink", "add_id"] AND d.status = "accepted"
+                  AND (d.data.effective_from IS NOT VALUED OR d.data.effective_from <= NOW_STR())
+                  AND (d.data.effective_until IS NOT VALUED OR NOW_STR() < d.data.effective_until) AND d.author_id IS VALUED
               ) AS s
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET x.evidence = ARRAY_DISTINCT(ARRAY_APPEND(IFMISSINGORNULL(x.evidence, []), s.ev)),
@@ -137,7 +145,9 @@ value:
                   ON y.author_id = d.author_id AND y.source = d.data.scheme
                  AND (y.source_id = SPLIT(d.data.identifier, ":")[1]
                       OR (y.source = "bnf" AND SUBSTR(y.source_id, 0, 8) = SPLIT(d.data.identifier, ":")[1]))
-                WHERE d.kind = "identity" AND d.status = "accepted" AND d.author_id IS VALUED
+                WHERE d.kind = "identity" AND d.status = "accepted"
+                  AND (d.data.effective_from IS NOT VALUED OR d.data.effective_from <= NOW_STR())
+                  AND (d.data.effective_until IS NOT VALUED OR NOW_STR() < d.data.effective_until) AND d.author_id IS VALUED
               ) AS s
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET x.`role` = "other_identity", x.identity_name = s.name, x.decision = s.dk

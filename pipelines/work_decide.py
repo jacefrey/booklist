@@ -67,7 +67,7 @@ def record_year(work_id, value, evidence, reason, dry=False):
                                           f"{'null' if not cur or cur[0] is None else cur[0]} by bv_works"}}
     print(f"{w['title']}: {doc['v']['data']['was']} -> {value} ({reason})")
     if not dry:
-        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": [doc]})
+        AX.save_decisions([doc])
     return doc
 
 
@@ -87,7 +87,7 @@ def record_relink(work_id, to, evidence, reason, dry=False):
         "decided_at": AX.now(), "finding": f"{w['title']}: linked to Open Library {frm}, a different book"}}
     print(f"{w['title']}: Open Library {frm} -> {to} ({reason})")
     if not dry:
-        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": [doc]})
+        AX.save_decisions([doc])
         flow = yaml.safe_load((HERE / "windmill/f/booklist/apply_decisions.flow/flow.yaml").read_text())
         step = next(m for m in flow["value"]["modules"] if m["id"] == "relink_works")
         q(step["value"]["input_transforms"]["statement"]["value"])  # the flow's own statement, run here
@@ -160,7 +160,7 @@ def main():
     for h in held:
         print(f"  {h}")
     if not args.dry_run and decisions:
-        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": decisions})
+        AX.save_decisions(decisions)  # a rule never overrides a decision the owner rejected
         print("saved:", bv_works.refresh(work_ids={d["v"]["work_id"] for d in decisions}, quiet=True))
 
 

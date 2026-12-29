@@ -46,6 +46,7 @@ from f.booklist import vault_sources as V  # noqa: E402
 import run_flow as R  # noqa: E402
 from author_xref import same_name  # noqa: E402
 import upstream_queue as U  # noqa: E402
+import author_xref as AX  # noqa: E402
 
 WDQ = "https://query.wikidata.org/sparql"
 
@@ -197,9 +198,7 @@ def main():
         print(f"  {n}: {txt}")
     if args.dry_run:
         return
-    for i in range(0, len(decisions), 100):
-        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
-          {"docs": decisions[i:i + 100]})
+    AX.save_decisions(decisions)  # a rule never overrides a decision the owner rejected
     U.enqueue(upstream)  # keeps the status and history of proposals already queued
     wids = {(d["v"].get("data") or {}).get("work_id") for d in decisions if d["v"].get("kind") == "work_year"} - {None}
     import bv_works  # here: bv_works imports work_xref, which imports this module

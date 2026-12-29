@@ -13,7 +13,7 @@ rule family, each with its own history:
 - bv.work_form         form_class, form_terms
 - bv.work_language     original_language
 
-Each satellite has a version per decision, `v:<work_id>:<hashdiff>`, and a
+Each satellite has a version per decision, `v:<work_id>:<load time>:<hashdiff>`, and a
 pointer to the current one, `cur:<work_id>`. A new version is written only
 when the decision changes: a value, how it was reached (method), the
 evidence it rests on, or the rule version. Run times, and changes to losing
@@ -116,6 +116,37 @@ def hubs(all_=False, author=None, work_ids=None):
     return list({w["id"]: w for w in picked + rest}.values())
 
 
+AUTO_RULES = AX.AUTO_RULES  # decisions made by rules, not the owner
+
+
+def decision_cands(ds, t):
+    """Candidates from the decisions in force (accepted, within their effective period). The owner's
+    own decisions outrank rule decisions; among equals the latest wins (then the key, for stability)."""
+    out = []
+    for d in ds:
+        if not active(d, t):
+            continue
+        manual = not str(d.get("rule", "")).startswith(AUTO_RULES)
+        when = str(d.get("decided_at") or "")
+        tie = "".join(chr(0x10FFFF - ord(c)) for c in when) + "|" + d["k"]  # later decided_at sorts first
+        out.append((0 if manual else 0.5, tie, (d.get("data") or {}).get("value"),
+                    "manual_decision" if manual else "rule_decision", d["k"],
+                    [d["k"], f"decided_at:{when}"], d.get("reason") or "a decision"))
+    return out
+
+
+def recovered(w, field, ds):
+    """The hub's v2 value. apply_decisions used to overwrite it with a decision, recording what it "was";
+    that holds only while the hub still carries the decision's value (a rebuild from master_v2 puts a new
+    v2 value back, and then the hub's value is v2 again)."""
+    cur, frm = w.get(field), w.get(field + "_from")
+    if frm:
+        d = next((d for d in ds if d["k"] == frm), None)
+        if d and (d.get("data") or {}).get("value") == cur:
+            return (d.get("data") or {}).get("was")
+    return cur
+
+
 def active(d, t):
     eff = d.get("data") or {}
     return d.get("status") == "accepted" and (not eff.get("effective_from") or eff["effective_from"] <= t) \
@@ -173,10 +204,9 @@ def wd_items(http, ols=(), qids=(), tag="bv-works"):
             it["titles"].add(r["title"])
         if r.get("label"):
             it["label"] = r["label"]
-        if r.get("date") and r["date"][:1] in "+-0123456789":
-            y = WX.W.year(r["date"].lstrip("+"))
-            if y:
-                it["years"].add(y)
+        y = wd_year(r.get("date"))
+        if y:
+            it["years"].add(y)
         for f, k in (("lang", "langs"), ("partof", "part_of"), ("editionof", "edition_of"), ("inst", "inst"),
                      ("author", "authors")):
             if r.get(f):
@@ -185,6 +215,8 @@ def wd_items(http, ols=(), qids=(), tag="bv-works"):
             it["isbn"] = True
         if r.get("links"):
             it["links"] = max(it["links"], int(r["links"]))
+    # a merged or deleted QID still answers a VALUES query, with every OPTIONAL empty: not an item
+    items = {k: it for k, it in items.items() if it["label"] or it["titles"] or it["inst"] or it["years"]}
     return items, inputs
 
 
@@ -202,6 +234,16 @@ def strict_title(a, b):
         return True
     short = lambda t: norm(re.split(r"[:(]", str(t))[0])
     return norm(a) == short(b) or short(a) == norm(b)
+
+
+def wd_year(v):
+    """The year of a Wikidata time value ("+1387-01-01T..", "-0500-..", or a bare date), signed; None if absent.
+    (work_sources.year only knows 1500-2099.)"""
+    m = re.match(r"\s*([+-]?)(\d{1,4})-", str(v or ""))
+    if not m:
+        return None
+    y = int(m.group(2)) * (-1 if m.group(1) == "-" else 1)
+    return y or None
 
 
 def is_edition(it):
@@ -236,12 +278,12 @@ def author_facts(qids, http):
         inputs.append(f"wdq:{name}")
         for r in rows:
             a = out.setdefault(r["a"].rsplit("/", 1)[-1], {"born": None, "died": None, "works": set()})
-            if r.get("died") and r["died"][:1] in "+0123456789":
-                y = WX.W.year(r["died"].lstrip("+"))
-                a["died"] = max(y, a["died"] or y) if y else a["died"]
-            if r.get("born") and r["born"][:1] in "+0123456789":
-                y = WX.W.year(r["born"].lstrip("+"))
-                a["born"] = min(y, a["born"] or y) if y else a["born"]
+            y = wd_year(r.get("died"))
+            if y:
+                a["died"] = max(y, a["died"] or y)
+            y = wd_year(r.get("born"))
+            if y:
+                a["born"] = min(y, a["born"] or y)
             if r.get("w"):
                 a["works"].add((r["w"].rsplit("/", 1)[-1], r["label"], int(r.get("links") or 0)))
     return out, inputs
@@ -255,8 +297,9 @@ def wikidata(works, http):
     an ISBN) is not the work: follow its P629 to the work. With no work item that way, the one work by
     the author (P50) with our title. A work item counts only if one of its titles matches ours."""
     linked = {}
-    for r in q("SELECT r.hub, r.identifier FROM booklist.vault.represents AS r "
-               "WHERE r.hub LIKE 'work:%' AND r.identifier LIKE 'wikidata:%'"):
+    # a work's latest link wins (work_xref adds links and never removes one), in a stable order
+    for r in q("SELECT r.hub, r.identifier, r.built_at FROM booklist.vault.represents AS r "
+               "WHERE r.hub LIKE 'work:%' AND r.identifier LIKE 'wikidata:%' ORDER BY r.built_at, r.identifier"):
         linked[r["hub"][5:]] = r["identifier"][9:]
     ols = {w["ids"]["openlibrary"] for w in works if (w.get("ids") or {}).get("openlibrary")}
     qids = {w["ids"]["wikidata"] for w in works
@@ -277,7 +320,7 @@ def wikidata(works, http):
             return items[linked[w["id"]]], "the Wikidata item our work is linked to (vault.represents)"
         if ids.get("wikidata") in items:
             return items[ids["wikidata"]], "the hub's Wikidata ID"
-        cands = by_ol.get(ids.get("openlibrary"), [])
+        cands = sorted(by_ol.get(ids.get("openlibrary"), []), key=lambda c: c["qid"])  # stable order
         works_ = [c for c in cands if not is_edition(c)]
         cq = {c["qid"] for c in works_}
         works_ = [c for c in works_ if not (c["part_of"] & cq)]
@@ -411,7 +454,7 @@ def title_sat(w, wd):
     return out
 
 
-def publication_sat(w, wd, dec):
+def publication_sat(w, wd, dec, t):
     """Decision; else Wikidata's work item; else booklist_v2 (Open Library's first_publish_year, as v2
     took it). A year before the author turned 10, more than 35 years after the author died, or in
     the future, is implausible: kept as a candidate, never chosen."""
@@ -428,9 +471,9 @@ def publication_sat(w, wd, dec):
         return None
 
     cands, excluded = [], []
-    v2_raw = w.get("first_pub_year")
-    wy_raw = min(it["years"]) if it and it["years"] else None
-    agree = bool(v2_raw and wy_raw and abs(v2_raw - wy_raw) <= 1)  # two sources agree: posthumous is real
+    v2 = recovered(w, "first_pub_year", dec.get("work_year", []))
+    wy = min(it["years"]) if it and it["years"] else None
+    agree = bool(v2 and wy and abs(v2 - wy) <= 1)  # two sources agree: posthumous is real
 
     def add(rank, key, y, method, source, evidence, reason):
         bad = implausible(y) if method == "source_selection" else None
@@ -441,15 +484,7 @@ def publication_sat(w, wd, dec):
         else:
             cands.append((rank, key, y, method, source, evidence, reason))
 
-    for d in dec.get("work_year", []):
-        add(0, d["k"], (d.get("data") or {}).get("value"), "manual_decision" if d.get("decided_by") == "owner"
-            and not str(d.get("rule", "")).startswith(("author_decide", "work_decide")) else "rule_decision",
-            d["k"], [d["k"]], d.get("reason") or "a decision")
-    v2 = w.get("first_pub_year")
-    if w.get("first_pub_year_from"):  # a decision overwrote the v2 value: use what it recorded as "was"
-        v2 = next(((d.get("data") or {}).get("was") for d in dec.get("work_year", [])
-                   if d["k"] == w["first_pub_year_from"]), None)
-    wy = min(it["years"]) if it and it["years"] else None
+    cands += decision_cands(dec.get("work_year", []), t)
     if wy:
         add(1, f"wikidata:{it['qid']}", wy, "source_selection", "wikidata", [f"wikidata:{it['qid']}"],
             f"the earliest publication date (P577) of the Wikidata work item ({wd[1]})")
@@ -465,21 +500,16 @@ def publication_sat(w, wd, dec):
 
 
 def form_sat(w, dec, t):
-    cands = []
-    for d in dec.get("work_form", []):
-        if active(d, t):
-            cands.append((0, d["k"], (d.get("data") or {}).get("value"), "rule_decision", d["k"], [d["k"]],
-                          d.get("reason") or "a decision"))
-    v2 = w.get("form_class")
-    if w.get("form_class_from"):
-        v2 = next(((d.get("data") or {}).get("was") for d in dec.get("work_form", [])
-                   if d["k"] == w["form_class_from"]), None)
+    cands = decision_cands(dec.get("work_form", []), t)
+    v2 = recovered(w, "form_class", dec.get("work_form", []))
     cands.append((1, "booklist_v2", v2, "source_selection", "booklist_v2", [f"core.works:{w['id']}.form_class"],
                   "the v2 classification"))
     terms = sorted({(d.get("data") or {}).get("term") for d in dec.get("form_term", []) if active(d, t)} - {None})
     keys = sorted(d["k"] for d in dec.get("form_term", []) if active(d, t))
     return {"form_class": pick(cands, "no form classification"),
-            "form_terms": val(terms, "rule_decision" if terms else "none", "ops.decisions" if terms else None, keys,
+            "form_terms": val(terms, ("manual_decision" if any(not str(d.get("rule", "")).startswith(AUTO_RULES)
+                                                             for d in dec.get("form_term", []) if active(d, t))
+                                      else "rule_decision") if terms else "none", "ops.decisions" if terms else None, keys,
                               "accepted form_term decisions" if terms else "no form terms", [])}
 
 
@@ -526,7 +556,7 @@ def proposals(works, wd, sats):
                         f"item {e['edition']}; it belongs on the work item {e['work']} (the edition's P629).",
                 "data": {"item": e["edition"], "ol": e["ol"], "work_item": e["work"], "work_id": w["id"],
                          "rule": "bv_works.wikidata"}}})
-    return props
+    return list({p["k"]: p for p in props}.values())  # two works can resolve to one item
 
 
 def hashdiff(rule, version, values):
@@ -543,22 +573,26 @@ def write(sats, works, dry):
         ids = sorted(per)
         cur = {}
         for n in range(0, len(ids), 500):
-            for d in q(f"SELECT META(c).id AS k, c.version FROM booklist.bv.{sat} AS c USE KEYS $k",
+            for d in q(f"SELECT META(c).id AS k, c.version, c.hashdiff FROM booklist.bv.{sat} AS c USE KEYS $k",
                        {"k": [f"cur:{i}" for i in ids[n:n + 500]]}):
-                cur[d["k"][4:]] = d["version"]
+                cur[d["k"][4:]] = (d["version"], d.get("hashdiff") or d["version"].rsplit(":", 1)[-1])
         docs, new = [], 0
         for wid in ids:
             values, inputs = per[wid]
             h = hashdiff(rule, version, values)
-            vk = f"v:{wid}:{h}"
-            if cur.get(wid) == vk:
+            prev = cur.get(wid, (None, None))
+            if prev[1] == h:
                 continue
+            # the load time is part of the key: returning to an earlier decision adds a version, never
+            # overwrites the earlier record (which would break the chain of previous links)
+            vk = f"v:{wid}:{re.sub(r'[^0-9]', '', t)}:{h}"
             new += 1
             docs.append({"k": vk, "v": {"type": "satellite", "sat": sat, "work_id": wid, "hub": f"work:{wid}",
                                         "hashdiff": h, "rule": rule, "rule_version": version, "values": values,
-                                        "inputs": inputs, "previous": cur.get(wid), "load_ts": t,
+                                        "inputs": inputs, "previous": prev[0], "load_ts": t,
                                         "record_source": "bv_works"}})
             docs.append({"k": f"cur:{wid}", "v": {"type": "current", "sat": sat, "work_id": wid, "version": vk,
+                                                  "hashdiff": h,
                                                   "values": {k: v["value"] for k, v in values.items()},
                                                   "sources": {k: v["source"] for k, v in values.items()},
                                                   "since": t}})
@@ -614,7 +648,7 @@ def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False, chan
         d, x = dec.get(w["id"], {}), wd[w["id"]]
         inputs = x[2] if x[0] else []
         sats["work_title"][w["id"]] = (title_sat(w, x), inputs)
-        pub, c = publication_sat(w, x, d)
+        pub, c = publication_sat(w, x, d, t)
         sats["work_publication"][w["id"]] = (pub, inputs)
         if c:
             conflicts.append({"work_id": w["id"], "title": w["title"], "author": w.get("author"), "v2": c[0],
