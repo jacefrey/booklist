@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Literary form terms: a controlled vocabulary (config.yaml form_terms)
-alongside core.works.form_class, which stays coarse and decides scope.
+alongside the work's form class, which stays coarse and decides scope.
 
     python pipelines/form_terms.py vocab
     python pipelines/form_terms.py wikidata (--author NAME | --all) [--dry-run]
@@ -18,8 +18,8 @@ form_term:<work_id>:<term>) that says where it came from:
 - assign: a person's call, with a reason (rule form_terms.assigned).
   `remove` marks a term rejected, keeping its history; a rejected term is
   not re-added by the wikidata rule.
-The apply_decisions flow's form_terms step writes the accepted terms to
-core.works.form_terms as [{term, from}].
+Each change refreshes the work's computed satellites (bv_works.py), so
+mart.works_current.form_terms follows at once.
 
 The wikidata command also lists conflicts with form_class (a work we class
 as a novel whose item says short story collection), for work_decide.py.
@@ -36,6 +36,7 @@ sys.path.insert(0, str(HERE / "windmill"))
 sys.path.insert(0, str(HERE))
 from f.booklist import vault_sources as V  # noqa: E402
 import author_xref as AX  # noqa: E402
+import bv_works  # noqa: E402
 import run_flow as R  # noqa: E402
 import work_xref as WX  # noqa: E402
 
@@ -46,8 +47,8 @@ SKIP_FROM_WIKIDATA = {"novel"}  # form_class already says it
 
 
 def find_work(title, author):
-    rows = q("SELECT META(w).id AS id, w.title, w.author, w.form_class FROM booklist.core.works AS w "
-             "WHERE LOWER(w.title) = LOWER($t)", {"t": title})
+    rows = q("SELECT m.work_id AS id, m.display_title AS title, m.author, m.author_id, m.form_class "
+             "FROM booklist.mart.works_current AS m WHERE LOWER(m.display_title) = LOWER($t)", {"t": title})
     rows = [r for r in rows if r.get("author") and WX.NM.ascii_low(author) in WX.NM.ascii_low(r["author"])]
     if len(rows) != 1:
         sys.exit(f"{len(rows)} works match {title!r} by {author!r}: {rows}")
@@ -82,12 +83,13 @@ def save(docs):
 
 def wikidata(args):
     if args.all:
-        works = q("SELECT META(w).id AS id, w.title, w.author, w.author_id, w.form_class, w.ids.openlibrary AS ol "
-                  "FROM booklist.core.works AS w WHERE w.ids.openlibrary IS VALUED")
+        works = q("SELECT m.work_id AS id, m.display_title AS title, m.author, m.author_id, m.form_class, "
+                  "m.ids.openlibrary AS ol FROM booklist.mart.works_current AS m WHERE m.ids.openlibrary IS VALUED")
     else:
         a = WX.our_author(args.author)
-        works = q("SELECT META(w).id AS id, w.title, w.author, w.author_id, w.form_class, w.ids.openlibrary AS ol "
-                  "FROM booklist.core.works AS w USE KEYS $k", {"k": [w["id"] for w in a["works"]]})
+        works = q("SELECT m.work_id AS id, m.display_title AS title, m.author, m.author_id, m.form_class, "
+                  "m.ids.openlibrary AS ol FROM booklist.mart.works_current AS m USE KEYS $k",
+                  {"k": [w["id"] for w in a["works"]]})
         works = [w for w in works if w.get("ol")]
     http = requests.Session()
     http.headers.update({"User-Agent": V.USER_AGENT, "Accept": "application/sparql-results+json"})
@@ -126,15 +128,15 @@ def wikidata(args):
         print(f"  {c}")
     if not args.dry_run and docs:
         save(docs)
-        print("saved; run the apply_decisions flow to write core.works.form_terms")
+        print("saved:", bv_works.refresh(work_ids={d["v"]["work_id"] for d in docs}, quiet=True))
 
 
 def assign(args, status):
     w = find_work(args.work, args.author)
-    w["author_id"] = q("SELECT RAW w.author_id FROM booklist.core.works AS w USE KEYS $k", {"k": [w["id"]]})[0]
     docs = [decision(w, t.strip(), "form_terms.assigned", args.reason or "", args.by, status, source="assigned")
             for t in args.terms.split(",") if t.strip()]
     save(docs)
+    bv_works.refresh(work_ids={w["id"]}, quiet=True)
     for d in docs:
         print(f"{d['v']['status']}: {d['k']} ({w['title']}, {w['author']})")
 

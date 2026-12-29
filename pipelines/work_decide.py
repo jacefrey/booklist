@@ -5,8 +5,8 @@
 
 Reads the golden work records work_xref.py saved for the author (and the
 Wikidata records in the vault) and writes accepted decisions to
-ops.decisions, keyed by the finding; the apply_decisions flow writes them to
-core.works.
+ops.decisions, keyed by the finding, then refreshes those works' computed
+satellites and mart rows (bv_works.py).
 
 Rules
 - form, ours "novel": Wikidata's work item (the one our work is, not a part
@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "windmill"))
 sys.path.insert(0, str(HERE))
 import author_xref as AX  # noqa: E402
+import bv_works  # noqa: E402
 import run_flow as R  # noqa: E402
 import work_xref as WX  # noqa: E402
 
@@ -73,7 +74,7 @@ def main():
         print(f"  {h}")
     if not args.dry_run and decisions:
         q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": decisions})
-        print("saved")
+        print("saved:", bv_works.refresh(work_ids={d["v"]["work_id"] for d in decisions}, quiet=True))
 
 
 if __name__ == "__main__":

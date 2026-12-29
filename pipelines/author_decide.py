@@ -201,7 +201,9 @@ def main():
         q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
           {"docs": decisions[i:i + 100]})
     U.enqueue(upstream)  # keeps the status and history of proposals already queued
-    print("saved")
+    wids = {(d["v"].get("data") or {}).get("work_id") for d in decisions if d["v"].get("kind") == "work_year"} - {None}
+    import bv_works  # here: bv_works imports work_xref, which imports this module
+    print("saved", bv_works.refresh(work_ids=wids, quiet=True) if wids else "")
 
 
 if __name__ == "__main__":

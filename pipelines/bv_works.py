@@ -56,7 +56,11 @@ Ties are broken by a stable order (source rank, then the candidate's key).
 
 The mart (mart.works_current, one document per work) assembles the hub's
 identity and the current value of every satellite, with the source of each
-and the satellite versions it read.
+and the satellite versions it read. It is the read path for what we know
+about a work: author_xref.py, work_xref.py, form_terms.py and work_decide.py
+read it, and the tools that record work decisions call refresh() for the
+works they touch. Nothing writes values to the hub any more; its v2
+attributes stay as they were, as the booklist_v2 source.
 """
 import argparse
 import hashlib
@@ -84,13 +88,15 @@ RULES = {"work_title": ("bv_works.title", 2), "work_publication": ("bv_works.pub
 
 # ---------------------------------------------------------------- inputs
 
-def hubs(args):
+def hubs(all_=False, author=None, work_ids=None):
     fields = ("META(w).id AS id, w.title, w.author, w.author_id, w.first_pub_year, w.first_pub_year_from, "
               "w.form_class, w.form_class_from, w.ids, w.in_scope")
-    if args.all:
+    if all_:
         return q(f"SELECT {fields} FROM booklist.core.works AS w WHERE w.type = 'work'")
-    a = WX.our_author(args.author)
-    return q(f"SELECT {fields} FROM booklist.core.works AS w USE KEYS $k", {"k": [w["id"] for w in a["works"]]})
+    if work_ids is None:
+        aid = WX.our_author(author)["id"]
+        return q(f"SELECT {fields} FROM booklist.core.works AS w WHERE w.author_id = $a", {"a": aid})
+    return q(f"SELECT {fields} FROM booklist.core.works AS w USE KEYS $k", {"k": sorted(work_ids)})
 
 
 def active(d, t):
@@ -380,17 +386,15 @@ def mart(works, dry):
     return len(docs)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--author")
-    g.add_argument("--all", action="store_true")
-    ap.add_argument("--dry-run", action="store_true")
-    args = ap.parse_args()
-    R.DB["host"] = R.data_api_host()
+def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False):
+    """Recompute the satellites and mart rows for these works. Called by the tools that record
+    decisions (form_terms.py, work_decide.py, author_decide.py), so the mart follows at once."""
+    say = (lambda *a: None) if quiet else print
     http = requests.Session()
     http.headers.update({"User-Agent": V.USER_AGENT, "Accept": "application/sparql-results+json"})
-    works = sorted(hubs(args), key=lambda w: w["id"])
+    works = sorted(hubs(all_, author, work_ids), key=lambda w: w["id"])
+    if not works:
+        return {}
     t = datetime.now(timezone.utc).isoformat(timespec="seconds")
     dec, _ = decisions({w["id"] for w in works}, t)
     wd = wikidata(works, http)
@@ -410,13 +414,27 @@ def main():
                 if v["value"] in (None, []):
                     absent[k] = absent.get(k, 0) + 1
     with_wd = sum(1 for x in wd.values() if x[0])
-    print(f"{len(works)} works; Wikidata item for {with_wd}")
-    print("absent (null with a reason):", ", ".join(f"{k} {n}" for k, n in sorted(absent.items())))
-    print(f"year conflicts kept as candidates: {len(conflicts)}")
+    say(f"{len(works)} works; Wikidata item for {with_wd}")
+    say("absent (null with a reason):", ", ".join(f"{k} {n}" for k, n in sorted(absent.items())))
+    say(f"year conflicts kept as candidates: {len(conflicts)}")
     for c in conflicts[:15]:
-        print(f"  {c}")
-    print("versions:", write(sats, works, args.dry_run))
-    print("mart rows:", mart(works, args.dry_run))
+        say(f"  {c}")
+    versions = write(sats, works, dry)
+    rows = mart(works, dry)
+    say("versions:", versions)
+    say("mart rows:", rows)
+    return {"versions": versions, "mart": rows}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--author")
+    g.add_argument("--all", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    R.DB["host"] = R.data_api_host()
+    refresh(args.all, args.author, dry=args.dry_run)
 
 
 if __name__ == "__main__":

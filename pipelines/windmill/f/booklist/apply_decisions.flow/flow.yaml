@@ -5,8 +5,10 @@
 # source IDs as found, so BnF IDs there may end in a check character.
 summary: Decisions - apply to core
 description: >-
-  Relinks authors' identifiers, marks other identities (pen names), adds
-  missing identifiers and corrects work years, from accepted decisions.
+  Relinks authors' identifiers, marks other identities (pen names) and adds
+  missing identifiers, from accepted decisions. Decisions about works (year,
+  form, form terms) are not written to the hub: bv_works.py turns them into
+  the works' computed satellites and mart.works_current.
 value:
   modules:
     - id: relink_openlibrary
@@ -115,69 +117,6 @@ value:
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET x.`role` = "other_identity", x.identity_name = s.name, x.decision = s.dk
 
-    - id: work_years
-      summary: Correct works' first-publication years
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.works AS w
-              USING (
-                SELECT d.data.work_id AS k, d.data.`value` AS y, META(d).id AS dk
-                FROM booklist.ops.decisions AS d
-                WHERE d.kind = "work_year" AND d.status = "accepted" AND d.author_id IS VALUED
-              ) AS s
-              ON KEY s.k
-              WHEN MATCHED THEN UPDATE SET w.first_pub_year = s.y, w.first_pub_year_from = s.dk
-    - id: work_forms
-      summary: Correct works' literary forms (e.g. a collection classed as a novel)
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.works AS w
-              USING (
-                SELECT d.data.work_id AS k, d.data.`value` AS f, META(d).id AS dk
-                FROM booklist.ops.decisions AS d
-                WHERE d.kind = "work_form" AND d.status = "accepted" AND d.work_id IS VALUED
-              ) AS s
-              ON KEY s.k
-              WHEN MATCHED THEN UPDATE SET w.form_class = s.f, w.form_class_from = s.dk
-    - id: form_terms
-      summary: Write works' literary form terms (each with the decision it came from)
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.works AS w
-              USING (
-                SELECT d.work_id AS k,
-                       ARRAY_AGG(CASE WHEN d.status = "accepted"
-                                      THEN {"term": d.data.term, "from": META(d).id} ELSE MISSING END) AS terms
-                FROM booklist.ops.decisions AS d
-                WHERE d.kind = "form_term" AND d.status IS VALUED AND d.work_id IS VALUED
-                GROUP BY d.work_id
-              ) AS s
-              ON KEY s.k
-              WHEN MATCHED THEN UPDATE SET w.form_terms = IFMISSINGORNULL(s.terms, [])
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema

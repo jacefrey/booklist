@@ -148,10 +148,13 @@ def our_author(name):
     a["wd_ids"] |= {f"wikidata:{l['source_id']}" for l in a["links"] if l["source"] == "wikidata"}
     gn = ((a["golden"].get("name") or {}).get("value")) or a["name"]
     a["names"] = [gn, a["name"], *((a["golden"].get("names") or {}).get("value") or [])]
-    a["works"] = q("SELECT META(w).id AS id, w.title, w.first_pub_year AS year, w.first_pub_year_from AS year_from, "
-                   "w.form_class AS form, w.ids.openlibrary AS ol, w.seed.ol_first_pub AS ol_search_year, w.openlibrary.subjects AS subjects "
-                   "FROM booklist.core.works AS w WHERE w.author_id = $id ORDER BY w.first_pub_year, w.title",
-                   {"id": a["id"]})
+    # current values from the mart (bv_works.py); the v2 snapshot of Open Library's
+    # search year and subjects, source data, from the hub
+    a["works"] = q("SELECT m.work_id AS id, m.display_title AS title, m.first_pub_year AS year, "
+                   "m.sources.first_pub_year AS year_from, m.form_class AS form, m.form_terms, "
+                   "m.ids.openlibrary AS ol, w.seed.ol_first_pub AS ol_search_year, w.openlibrary.subjects AS subjects "
+                   "FROM booklist.mart.works_current AS m JOIN booklist.core.works AS w ON KEYS m.work_id "
+                   "WHERE m.author_id = $id ORDER BY m.first_pub_year, m.display_title", {"id": a["id"]})
     return a
 
 

@@ -501,6 +501,13 @@ of its titles matches ours.
 
 `mart.works_current` (one document per work) assembles the hub's identity
 with the current value of each satellite, the source of each and the
-satellite versions it read: the read path for consumers. The hub's own v2
-attributes are left in place for now; `apply_decisions` still writes them.
+satellite versions it read. It is the read path for what we know about a
+work: `author_xref.py`, `work_xref.py`, `form_terms.py` and
+`work_decide.py` read it. The tools that record work decisions
+(`author_decide.py`, `work_decide.py`, `form_terms.py`) refresh the
+satellites and mart rows of the works they touch, and `apply_decisions` no
+longer writes work years, forms or form terms to the hub. The hub's v2
+attributes stay as they were, read only as the `booklist_v2` source.
+Windmill flows that match on identity (Open Library IDs, author IDs) still
+read `core.works`.
 

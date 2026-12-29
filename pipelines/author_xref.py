@@ -181,9 +181,10 @@ def find_author(name):
     if len(rows) != 1:
         raise SystemExit(f"{name}: {'no' if not rows else 'more than one'} author matches")
     a = rows[0]
-    a["works"] = q("SELECT META(w).id AS id, w.title, w.first_pub_year AS year, w.ids.openlibrary AS ol "
-                   "FROM booklist.core.works AS w "
-                   "WHERE w.author_id = $id ORDER BY w.first_pub_year, w.title", {"id": a["id"]})
+    # what we know about the works comes from the mart (bv_works.py), not the hub
+    a["works"] = q("SELECT m.work_id AS id, m.display_title AS title, m.first_pub_year AS year, "
+                   "m.ids.openlibrary AS ol FROM booklist.mart.works_current AS m "
+                   "WHERE m.author_id = $id ORDER BY m.first_pub_year, m.display_title", {"id": a["id"]})
     a["titles"] = [w["title"] for w in a["works"]]
     a["links"] = q("SELECT d.source, d.source_id, d.evidence FROM booklist.core.author_ids AS d "
                    "WHERE d.author_id = $id", {"id": a["id"]})
