@@ -32,7 +32,7 @@ CFG = yaml.safe_load((HERE / "config.yaml").read_text())
 ROOT = HERE / CFG["windmill"]["source_dir"]
 WM = f"https://app.windmill.dev/api/w/{CFG['windmill']['workspace']}"
 CAPELLA_QUERY = "f/booklist/capella_query"
-SPLIT = ("docs", "links")
+SPLIT = ("docs", "links", "keys")  # long lists go in batches (Windmill caps results at 2 MB)
 BATCH = 1000
 
 SECRETS = {v["path"] for v in CFG["windmill"].get("secret_variables", [])}

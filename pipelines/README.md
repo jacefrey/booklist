@@ -25,6 +25,7 @@ so it also works with Windmill's `wmill sync` command.
 | `windmill/f/booklist/master_v2_build_core.flow/` | Builds `core.works`, `core.lists`, `core.appearances` and `core.aliases` from the Master v2 rows in `raw.master_v2`, and queues its unconfirmed matches in `ops.review_queue` (keeping any decision already recorded). |
 | `windmill/f/booklist/isbn_resolve.flow/` | For review items without a decision or proposal: searches ISBNdb by title and author (`isbndb_search.py`), looks the matching ISBNs up in Open Library (`openlibrary_works_by_isbn.py`), and proposes the work most of them point to (`isbn_match_decide.py`). Caches answers in `raw.isbndb` and `raw.openlibrary`; writes `ops.match_proposals` and `ops.ol_corrections`; changes nothing in core. |
 | `windmill/f/booklist/author_master.flow/` | Gives each of our authors the Open Library author ID most of their works carry (`openlibrary_work_authors.py`, `author_master_decide.py`), stores `core.authors` and links works to them, checks every work against its author (`ops.author_checks`), records duplicate Open Library authors (`ops.ol_corrections`), and proposes works by author where a work has the wrong author or none, or ISBNs conflict (`author_resolve.py`; `ops.match_proposals`, method `author`). |
+| `windmill/f/booklist/author_crosswalk.flow/` | Links each author to IDs in other sources (Wikidata, VIAF, LC, GND, ISNI, BnF, WorldCat Entities, Goodreads, LibraryThing) in `core.author_ids`, from Open Library author records (`openlibrary_authors.py`) and Wikidata items that link the author's Open Library key (`wikidata_authors_by_ol.py`); rows built by `author_crosswalk_decide.py`. |
 | `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps are sent to Windmill as jobs (large lists in batches). For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
 | `research/authority_benchmark.py` | One-off research: checks a sample of our prize books against library authorities (Library of Congress, VIAF, WorldCat Entities, BnF, GND, ISNI, Wikidata, Open Library). Not deployed to Windmill. See `docs/research/2026-12-29-authority-benchmark.md`. |
 | `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
@@ -137,6 +138,8 @@ the request:
 | `ol:isbn-search:<isbn13>` | Open Library search by ISBN (80 per request, stored one per ISBN) |
 | `ol:search:<query>` | Open Library search by title and author key |
 | `isbndb:books:<query>` | ISBNdb `/books/{query}`; each book cut to the fields we use |
+| `ol:author:<author key>` | Open Library `/authors/{key}.json` |
+| `wd:ol-author:<author key>` | Wikidata items whose Open Library ID (P648) is that key, with their other authority IDs (`raw.wikidata`; 200 keys per SPARQL request) |
 
 Queries in keys are lowercased with accents and punctuation removed. Each
 document holds `source`, `endpoint`, `ident`, `url`, `params`, `status`,
@@ -153,3 +156,21 @@ deploy.py stores them as the `f/booklist/cache_policy` variable. A flow's
 
 The 205 ISBNdb searches made before the cache are kept with `partial` set:
 they hold only the editions that matched the work.
+
+## Author crosswalk (2026-12-29)
+
+`core.author_ids` holds one document per (our author, source, source ID):
+
+```json
+{"author_id": "<core.authors key>", "source": "viaf", "source_id": "108238901",
+ "evidence": [{"found_via": "openlibrary", "cache_key": "ol:author:OL382524A"},
+              {"found_via": "wikidata", "cache_key": "wd:ol-author:OL382524A"}],
+ "conflict": false}
+```
+
+`cache_key` is the raw document the link was read from, and holds the
+details. Sources of links (`found_via`): our own Open Library match (`
+booklist_author_master`, `role` main or duplicate), the Open Library author
+record's `remote_ids`, and Wikidata items that link the author's Open
+Library key. `conflict` is true when one source gives an author more than
+one ID. The flow rebuilds the whole collection each run, from the cache.
