@@ -21,6 +21,8 @@ so it also works with Windmill's `wmill sync` command.
 | `windmill/f/booklist/capella_query.py` | Runs one SQL++ statement with named parameters and returns the rows. The only script that touches the database. |
 | `windmill/f/booklist/fetch_openlibrary_works.py` | Fetches a list of Open Library works, one request per `min_interval_s` (default 1). Returns 404s for storing; lists other errors as failed without storing them, and stops early on a 429. |
 | `windmill/f/booklist/openlibrary_fetch_works.flow/` | Fetch a batch, store the responses in `raw.openlibrary`, rebuild their `core.works` documents, queue redirects and 404s in `ops.review_queue`. Each Capella step is one statement for the whole batch. |
+| `windmill/f/booklist/master_v2_build_core.flow/` | Builds `core.works`, `core.lists`, `core.appearances` and `core.aliases` from the Master v2 rows in `raw.master_v2`, and queues its unconfirmed matches in `ops.review_queue` (keeping any decision already recorded). |
+| `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
 | `windmill/f/booklist/openlibrary_refresh_works.flow/` | Finds the works checked longest ago (none within 30 days) and passes them to the flow above as one batch. |
 | `windmill/f/booklist/openlibrary_refresh_works.schedule.yaml` | Runs the refresh for up to 250 works at 03:17 UTC on the 1st of each month. |
 
@@ -31,6 +33,9 @@ so it also works with Windmill's `wmill sync` command.
 2. **core** is rebuilt from raw by SQL++ (`MERGE`), so the same raw data always
    gives the same result. New works get our own stable key; the Open Library ID
    is stored under `ids.openlibrary`.
+   Each source keeps its own fields: the seed lists set `title`, `author`
+   and `ids.booklist_v2`; Open Library data goes under `openlibrary` and
+   never overwrites them.
 3. **ops.review_queue** collects what needs a person: merged works, missing
    works, and later, ambiguous matches.
 

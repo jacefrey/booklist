@@ -64,28 +64,25 @@ value:
               MERGE INTO booklist.core.works AS w
               USING (
                 SELECT META(r).id AS ol_id,
-                       r.body.title AS title,
-                       r.body.first_publish_date AS first_publish_date,
-                       ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END AS ol_authors,
-                       r.body.subjects AS subjects,
+                       {"title": r.body.title,
+                        "first_publish_date": r.body.first_publish_date,
+                        "authors": ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END,
+                        "subjects": r.body.subjects} AS ol,
                        r.fetched_at AS checked_at
                 FROM booklist.`raw`.openlibrary AS r USE KEYS $work_ids
                 WHERE r.status = 200 AND r.body.type.`key` = "/type/work"
               ) AS src
               ON w.ids.openlibrary = src.ol_id
+              -- Open Library data goes under "openlibrary"; the display
+              -- title and author belong to the seed lists and stay as they are.
               WHEN MATCHED THEN UPDATE SET
-                w.title = src.title,
-                w.first_publish_date = src.first_publish_date,
-                w.ol_authors = src.ol_authors,
-                w.subjects = src.subjects,
+                w.openlibrary = src.ol,
                 w.checked_at = src.checked_at
               WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
                 "type": "work",
-                "title": src.title,
-                "first_publish_date": src.first_publish_date,
-                "ol_authors": src.ol_authors,
-                "subjects": src.subjects,
+                "title": src.ol.title,
                 "ids": {"openlibrary": src.ol_id},
+                "openlibrary": src.ol,
                 "checked_at": src.checked_at
               })
 

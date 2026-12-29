@@ -1,0 +1,158 @@
+# Build core from the Master v2 rows in raw.master_v2. Re-runnable: works
+# and lists are merged on their seed IDs and names, appearances and aliases
+# are keyed by their raw row, and review items already queued are kept with
+# any decision recorded on them.
+summary: Master v2 - build core
+description: >-
+  Merges raw.master_v2 into core.works, core.lists, core.appearances and
+  core.aliases, and queues its unconfirmed matches in ops.review_queue.
+value:
+  modules:
+    - id: works
+      summary: Merge books and out-of-scope rows into core.works
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.works AS w
+              USING (
+                SELECT r.book_id,
+                       r.title, r.author, r.form_class,
+                       r.first_pub_year,
+                       r.tab = "books" AS in_scope,
+                       CASE WHEN r.book_id LIKE "OL%W" THEN r.book_id END AS ol_id,
+                       r.wikidata,
+                       {"status": r.match_status, "confidence": r.confidence,
+                        "reason": r.review_reason, "year_flag": r.year_flag,
+                        "form_basis": r.form_basis} AS `match`,
+                       {"source": "master_v2", "n_sources": r.n_sources,
+                        "points_raw": r.points_raw, "ol_title": r.ol_title,
+                        "ol_authors": r.ol_authors, "ol_first_pub": r.ol_first_pub,
+                        "ol_editions": r.ol_editions} AS seed
+                FROM booklist.`raw`.master_v2 AS r
+                WHERE r.tab IN ["books", "out_of_scope"]
+              ) AS s
+              ON w.ids.booklist_v2 = s.book_id
+              WHEN MATCHED THEN UPDATE SET
+                w.title = s.title, w.author = s.author, w.form_class = s.form_class,
+                w.first_pub_year = s.first_pub_year, w.in_scope = s.in_scope,
+                w.ids.openlibrary = s.ol_id, w.ids.wikidata = s.wikidata,
+                w.`match` = s.`match`, w.seed = s.seed
+              WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
+                "type": "work",
+                "title": s.title, "author": s.author, "form_class": s.form_class,
+                "first_pub_year": s.first_pub_year, "in_scope": s.in_scope,
+                "ids": {"booklist_v2": s.book_id, "openlibrary": s.ol_id, "wikidata": s.wikidata},
+                "match": s.`match`, "seed": s.seed
+              })
+
+    - id: lists
+      summary: Merge the 45 sources into core.lists
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.lists AS l
+              USING (
+                SELECT r.source AS name, r.source_type, r.year_min, r.year_max
+                FROM booklist.`raw`.master_v2 AS r WHERE r.tab = "sources"
+              ) AS s
+              ON l.name = s.name
+              WHEN MATCHED THEN UPDATE SET
+                l.source_type = s.source_type, l.year_min = s.year_min, l.year_max = s.year_max
+              WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
+                "type": "list", "name": s.name, "source_type": s.source_type,
+                "year_min": s.year_min, "year_max": s.year_max
+              })
+
+    - id: appearances
+      summary: Upsert appearances, linked to works and lists
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              UPSERT INTO booklist.core.appearances (KEY k, VALUE v)
+              SELECT "master_v2::" || META(r).id AS k,
+                     {"type": "appearance", "work_id": META(w).id, "list_id": META(l).id,
+                      "year": r.`year`, "tier": r.`tier`, "rank": r.`rank`, "votes": r.`votes`,
+                      "points_raw": r.points_raw, "class_raw": r.class_raw,
+                      "language": r.`language`, "ap_exam_years": r.ap_exam_years,
+                      "source": "master_v2"} AS v
+              FROM booklist.`raw`.master_v2 AS r
+              JOIN booklist.core.works AS w ON w.ids.booklist_v2 = r.book_id
+              JOIN booklist.core.lists AS l ON l.name = r.source
+              WHERE r.tab = "appearances"
+
+    - id: aliases
+      summary: Upsert title/author spellings, linked to works
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              UPSERT INTO booklist.core.aliases (KEY k, VALUE v)
+              SELECT "master_v2::" || META(r).id AS k,
+                     {"type": "alias", "work_id": META(w).id,
+                      "title": r.alias_title, "author": r.alias_author,
+                      "rows": r.`rows`, "source_key": r.source_key,
+                      "source": "master_v2"} AS v
+              FROM booklist.`raw`.master_v2 AS r
+              JOIN booklist.core.works AS w ON w.ids.booklist_v2 = r.book_id
+              WHERE r.tab = "aliases"
+
+    - id: review
+      summary: Queue unconfirmed matches for review (keeps existing decisions)
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.ops.review_queue AS q
+              USING (
+                SELECT "master_v2::" || r.book_id AS k,
+                       {"source": "master_v2", "work_id": META(w).id,
+                        "book_id": r.book_id, "title": r.title, "author": r.author,
+                        "n_sources": r.n_sources, "reason": r.review_reason,
+                        "ol_title": r.ol_title, "ol_authors": r.ol_authors,
+                        "suggested_candidate": r.suggested_candidate,
+                        "decision": NULL, "correct_ol_work_id": NULL,
+                        "queued_at": NOW_STR()} AS v
+                FROM booklist.`raw`.master_v2 AS r
+                JOIN booklist.core.works AS w ON w.ids.booklist_v2 = r.book_id
+                WHERE r.tab = "review_queue"
+              ) AS s
+              ON KEY s.k
+              WHEN NOT MATCHED THEN INSERT s.v
+
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  properties: {}

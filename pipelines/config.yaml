@@ -14,10 +14,22 @@ capella:
     region: us-east-2
   bucket: booklist
   scopes:
-    raw: [openlibrary]
-    core: [works]
+    raw: [openlibrary, master_v2]
+    core: [works, lists, appearances, aliases]
     ops: [review_queue]
   indexes:
+    - name: master_v2_by_tab
+      keyspace: raw.master_v2
+      definition: CREATE INDEX master_v2_by_tab ON booklist.`raw`.master_v2(tab)
+    - name: works_by_v2_id
+      keyspace: core.works
+      definition: CREATE INDEX works_by_v2_id ON booklist.core.works(ids.booklist_v2)
+    - name: lists_by_name
+      keyspace: core.lists
+      definition: CREATE INDEX lists_by_name ON booklist.core.lists(name)
+    - name: appearances_by_work
+      keyspace: core.appearances
+      definition: CREATE INDEX appearances_by_work ON booklist.core.appearances(work_id)
     - name: works_by_ol_id
       keyspace: core.works
       definition: CREATE INDEX works_by_ol_id ON booklist.core.works(ids.openlibrary)
