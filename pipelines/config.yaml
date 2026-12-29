@@ -134,6 +134,49 @@ capella:
 # when older than these limits (days; not_found_days for 404s). A flow's
 # max_age_days input overrides them for one run. deploy.py stores this as a
 # Windmill variable, which the fetch scripts read.
+# Literary form terms (form_terms.py): a controlled vocabulary alongside
+# core.works.form_class. form_class stays coarse (novel, stories, ...) and
+# decides scope; a work can carry any number of these terms, each with where
+# it came from. wikidata: the item used for the term, where one exists.
+# broader: the more general term. Terms are not mutually exclusive.
+form_terms:
+  novel:
+    label: Novel
+    wikidata: Q8261
+  novella:
+    label: Novella
+    wikidata: Q149537
+  short_story_collection:
+    label: Short story collection
+    definition: An aggregate of independently readable short stories.
+    wikidata: Q1279564
+  short_story_cycle:
+    label: Short story cycle
+    definition: A collection whose stories gain meaning from their relationships (recurring characters, community, setting or events).
+    wikidata: Q7502092
+    broader: short_story_collection
+  short_story_sequence:
+    label: Short story sequence
+    definition: A short story cycle in which the order of the stories contributes significantly to meaning.
+    broader: short_story_cycle
+  composite_novel:
+    label: Composite novel
+    definition: Interconnected narratives that together function as a novel.
+    broader: novel
+  novel_in_stories:
+    label: Novel-in-stories
+    definition: A novel built from substantially self-contained stories.
+    broader: novel
+  fix_up:
+    label: Fix-up novel
+    definition: A novel assembled or adapted from previously separate works.
+    wikidata: Q5456296
+    broader: novel
+  episodic_novel:
+    label: Episodic novel
+    definition: A novel organised in discrete episodes that need not be independent works.
+    broader: novel
+
 cache:
   variable: f/booklist/cache_policy
   default: {max_age_days: 30, not_found_days: 30}

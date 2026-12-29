@@ -155,6 +155,29 @@ value:
               ) AS s
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET w.form_class = s.f, w.form_class_from = s.dk
+    - id: form_terms
+      summary: Write works' literary form terms (each with the decision it came from)
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.works AS w
+              USING (
+                SELECT d.work_id AS k,
+                       ARRAY_AGG(CASE WHEN d.status = "accepted"
+                                      THEN {"term": d.data.term, "from": META(d).id} ELSE MISSING END) AS terms
+                FROM booklist.ops.decisions AS d
+                WHERE d.kind = "form_term" AND d.status IS VALUED AND d.work_id IS VALUED
+                GROUP BY d.work_id
+              ) AS s
+              ON KEY s.k
+              WHEN MATCHED THEN UPDATE SET w.form_terms = IFMISSINGORNULL(s.terms, [])
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema

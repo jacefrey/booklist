@@ -450,3 +450,28 @@ writes it to `core.works.form_class`, with `form_class_from` naming the
 decision. A story cycle Wikidata calls a novel (The Dew Breaker) stays open:
 that is our call.
 
+### Form terms (2026-12-29)
+
+```sh
+python pipelines/form_terms.py vocab
+python pipelines/form_terms.py wikidata --all
+python pipelines/form_terms.py assign --work TITLE --author NAME --terms short_story_cycle,novel_in_stories --reason TEXT
+python pipelines/form_terms.py remove --work TITLE --author NAME --terms TERM
+python pipelines/form_terms.py list [--term TERM]
+python pipelines/run_flow.py f/booklist/apply_decisions
+```
+
+A controlled vocabulary (`form_terms` in config.yaml: novel, novella, short
+story collection, cycle, sequence, composite novel, novel-in-stories,
+fix-up, episodic novel, with Wikidata items where they exist and broader
+terms) alongside `core.works.form_class`, which stays coarse and decides
+scope. Terms are not mutually exclusive. Each term on a work is a decision
+(`form_term:<work_id>:<term>`) from the Wikidata rule (the item found by
+P648 names the term's item as form, class or genre) or from an `assign`
+with a reason; `remove` rejects one, and the Wikidata rule never re-adds a
+rejected term or overrides an assigned one. The `apply_decisions` flow's
+`form_terms` step writes `core.works.form_terms` as `[{term, from}]`.
+
+The `wikidata` command also lists works we class as novels that Wikidata
+calls short story collections (22 at the first run).
+

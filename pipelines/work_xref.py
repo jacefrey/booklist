@@ -79,11 +79,18 @@ def sparql(name, query, http, max_age_days=None):
         b = q(f"SELECT RAW d.body FROM {VAULT}.response AS d USE KEYS $k", {"k": [latest[0]["response"]]})
         if b:
             return b[0]
-    for attempt in range(3):
-        r = http.post(WDQ, data={"query": query}, timeout=120)
+    r = None
+    for attempt in range(4):
+        try:
+            r = http.post(WDQ, data={"query": query}, timeout=120)
+        except requests.RequestException:  # a dropped connection: wait and retry
+            time.sleep(10 * (attempt + 1))
+            continue
         if r.status_code == 200:
             break
         time.sleep(10 * (attempt + 1))
+    if r is None:
+        raise RuntimeError(f"Wikidata query {name} failed")
     r.raise_for_status()
     body = [{k: v["value"] for k, v in row.items()} for row in r.json()["results"]["bindings"]]
     rk, t = f"resp:{ident}:{AX.content_hash(200, body)}", now()
