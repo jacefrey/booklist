@@ -28,7 +28,7 @@ capella:
   scopes:
     raw: [openlibrary, master_v2, isbndb, wikidata, loc]
     core: [works, lists, appearances, aliases, authors, author_ids]
-    ops: [review_queue, match_proposals, ol_corrections, author_checks]
+    ops: [review_queue, match_proposals, ol_corrections, author_checks, reference]
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     vault: [identifier, response, same_as, represents, golden]
@@ -77,6 +77,9 @@ capella:
     - name: match_proposals_primary
       keyspace: ops.match_proposals
       definition: CREATE PRIMARY INDEX match_proposals_primary ON booklist.ops.match_proposals
+    - name: reference_by_set
+      keyspace: ops.reference
+      definition: CREATE INDEX reference_by_set ON booklist.ops.reference(`set`, status)
     - name: same_as_by_from
       keyspace: vault.same_as
       definition: CREATE INDEX same_as_by_from ON booklist.vault.same_as(from_id)

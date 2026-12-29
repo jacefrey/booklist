@@ -75,7 +75,7 @@ ACCEPT = {"lc": "application/xml"}
 
 def empty():
     return {"name": None, "names": [], "born": None, "died": None, "description": None,
-            "places": [], "titles": [], "same_as": [], "redirect": None}
+            "places": [], "titles": [], "same_as": [], "redirect": None, "see_also": []}
 
 
 def add_link(a, scheme, value, prop):
@@ -183,6 +183,11 @@ def parse_lc(xml):
         a["born"] = sub.get("f") or a["born"]
         a["died"] = sub.get("g") or a["died"]
     a["names"] = [direct_order(dict(f).get("a", "")) for f in marc_fields(xml, "400") if dict(f).get("a")]
+    for f in marc_fields(xml, "500"):  # other identities: pseudonyms, real names, earlier names
+        sub = dict(f)
+        if sub.get("a"):
+            m = re.search(r"\(DLC\)\s*(\w+)", sub.get("0", ""))
+            a["see_also"].append({"name": direct_order(sub["a"]), "to": ident("lc", m.group(1)) if m else None})
     a["places"] = [v for f in marc_fields(xml, "370") for c, v in f if c in "abc"]
     occ = [v for f in marc_fields(xml, "374") for c, v in f if c == "a"]
     a["description"] = "; ".join(occ) or None
@@ -215,11 +220,8 @@ def parse_viaf(body):
         best = max(heads, key=lambda h: len(as_list((h.get("ns1:sources") or {}).get("ns1:s"))))
         a["name"] = direct_order(strip_dates(best.get("ns1:text")))
     a["names"] = sorted({direct_order(strip_dates(h.get("ns1:text"))) for h in heads} - {a["name"], ""})
-    a["born"], a["died"] = c.get("ns1:birthDate") or None, c.get("ns1:deathDate") or None
-    if a["born"] in ("0", "0000"):
-        a["born"] = None
-    if a["died"] in ("0", "0000"):
-        a["died"] = None
+    a["born"], a["died"] = (str(x) if x and str(x) not in ("0", "0000") else None
+                            for x in (c.get("ns1:birthDate"), c.get("ns1:deathDate")))
     a["places"] = [str(d.get("ns1:text")) for d in as_list((c.get("ns1:nationalityOfEntity") or {}).get("ns1:data"))
                    if d.get("ns1:text")]
     a["titles"] = [str(w.get("ns1:title")) for w in as_list((c.get("ns1:titles") or {}).get("ns1:work"))

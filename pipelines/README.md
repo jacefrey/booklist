@@ -233,3 +233,30 @@ so stored records can be read again when the rules change. Wikidata's
 (GND) is not reachable, so Wikidata is read from `Special:EntityData` and GND
 only appears as identifiers.
 
+
+### Reference set: authors with the most works (2026-12-29)
+
+```sh
+python pipelines/author_xref.py --min-works 6 --reference authors-most-works \
+    --title "Author reference set" --out OUT/
+```
+
+Runs the vault for every author with at least six of our works (68 authors)
+and keeps each golden record in `ops.reference` (key
+`authors-most-works:<author_id>`) as `proposed`. Once a record is marked
+`confirmed`, later runs compare with it instead of replacing it, and any
+difference becomes a `Reference:` finding. The page starts with a summary
+table: findings per author by kind (other identity, our link, source error,
+name).
+
+Rules this set added:
+- **Other identities.** Libraries keep separate records for pen names and
+  real names (LC 500 see-also fields: Joyce Carol Oates as Rosamond Smith,
+  Dickens as Boz), and Wikidata lists them on one item. Where tied records
+  include one with our author's name, it is the main record; records whose
+  name is a see-also of the author's records are kept as other identities.
+- **Death dates.** A death date that is not after the birth date is ignored
+  and reported as a source error.
+- **Work dates.** A work whose first-publication year (from Open Library)
+  falls before the author was 12 is reported as a probable Open Library error.
+- **Names.** The name check accepts any of the golden record's other names.
