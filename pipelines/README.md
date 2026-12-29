@@ -246,8 +246,14 @@ and keeps each golden record in `ops.reference` (key
 `authors-most-works:<author_id>`) as `proposed`. Once a record is marked
 `confirmed`, later runs compare with it instead of replacing it, and any
 difference becomes a `Reference:` finding. The page starts with a summary
-table: findings per author by kind (other identity, our link, source error,
-name).
+table: reference status and findings per author by kind (other identity, our
+link, source error, name).
+
+`reference_confirm.py --set authors-most-works --clean` confirms every
+proposed author with no findings on our links, sources or names (pen-name
+identities allowed); `--author NAME` confirms named ones; `--dry-run`
+lists them first. On 2026-12-29 the 35 clean authors were confirmed; the
+other 33 stay proposed until their findings are resolved.
 
 Rules this set added:
 - **Other identities.** Libraries keep separate records for pen names and

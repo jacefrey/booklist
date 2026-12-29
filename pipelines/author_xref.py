@@ -610,6 +610,8 @@ td.meta, .golden.meta { font-size: 12px; color: var(--mute); }
 .summary { margin-bottom: 26px; }
 table.sum th, table.sum td { min-width: 0; padding: 6px 10px; }
 table.sum .num, table.sum td.n, table.sum td.z { text-align: right; font-variant-numeric: tabular-nums; }
+table.sum td.st { font-size: 12px; color: var(--mute); }
+table.sum td.st.confirmed { color: var(--sameink); font-weight: 600; }
 table.sum td.n { color: var(--diffink); font-weight: 600; }
 table.sum .ids-s { font-size: 12px; color: var(--mute); font-family: ui-monospace, Menlo, monospace; max-width: none; }
 table.sum .name { position: sticky; left: 0; background: var(--bg); }
@@ -658,15 +660,17 @@ def summary_table(summary):
         cells = "".join(f'<td class="{"n" if x["counts"].get(k) else "z"}">{x["counts"].get(k, "")}</td>'
                         for k, _, _ in KINDS[:4])
         ids = " · ".join(f'{short[s]} {esc(", ".join(v))}' for s, v in x["ids"].items() if v)
+        st = x.get("status") or ""
         rows.append(f'<tr><td class="name"><a href="#" data-i="{i}">{esc(x["name"])}</a></td>'
-                    f'<td class="num">{x["works"]}</td><td class="num">{x["records"]}</td>{cells}'
+                    f'<td class="st {esc(st)}">{esc(st)}</td><td class="num">{x["works"]}</td><td class="num">{x["records"]}</td>{cells}'
                     f'<td class="ids-s">{ids}</td></tr>')
     total = {k: sum(x["counts"].get(k, 0) for x in summary) for k, _, _ in KINDS[:4]}
     clean = sum(1 for x in summary if not any(x["counts"].get(k) for k in ("link", "source", "name")))
+    conf = sum(1 for x in summary if x.get("status") == "confirmed")
     return (f'<section class="summary"><h2>{len(summary)} authors</h2>'
-            f'<p class="desc">{clean} with no link, source or name findings. Findings: '
+            f'<p class="desc">{clean} with no link, source or name findings; {conf} confirmed as reference records. Findings: '
             + ", ".join(f"{total[k]} {l}" for k, l, _ in KINDS[:4]) + ". Click a name for its matrix.</p>"
-            f'<div class="wrap"><table class="sum"><thead><tr><th class="name">Author</th><th>Works</th><th>Records</th>'
+            f'<div class="wrap"><table class="sum"><thead><tr><th class="name">Author</th><th>Reference</th><th>Works</th><th>Records</th>'
             f'{head}<th>Main IDs: Library of Congress, Wikidata, Open Library, VIAF</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>')
 
 
@@ -735,13 +739,16 @@ def main():
         save_links(hub, author, records, parsed)
         cols, vote, g = build(author, records, parsed, represented)
         notes = findings(author, cols, vote, g, represented)
+        status = None
         if args.reference:
             notes += reference(args.reference, author, g)
+            status = (q("SELECT RAW d.status FROM booklist.ops.reference AS d USE KEYS $k",
+                        {"k": [f"{args.reference}:{author['id']}"]}) or [None])[0]
         q(f"UPSERT INTO {VAULT}.golden (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
           {"docs": [{"k": hub, "v": {"type": "golden", "hub": hub, "author_id": author["id"], **g,
                                      "findings": notes, "built_at": now()}}]})
         sections.append(render_author(author, cols, vote, g, notes))
-        summary.append(summarise(author, g, notes, len(records)))
+        summary.append({**summarise(author, g, notes, len(records)), "status": status})
         names.append((g["name"] or {}).get("value") or author["name"])
         print(f"{name}: {len(records)} records ({stats}); {len(notes)} findings", file=sys.stderr)
         for n in notes:
