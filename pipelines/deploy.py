@@ -273,6 +273,7 @@ def windmill_resource(cfg, wm, conn):
 def windmill_code(cfg, wm):
     root = HERE / cfg["windmill"]["source_dir"]
     log("Windmill: scripts, flows, schedules")
+    prune(cfg, wm, root)
     for f in sorted(root.rglob("*.py")):
         path = f.relative_to(root).with_suffix("").as_posix()
         content = f.read_text()
@@ -306,6 +307,35 @@ def windmill_code(cfg, wm):
         else:
             log(f"  schedule {path}: creating")
             wm.post("/schedules/create", body)
+
+
+def prune(cfg, wm, root):
+    """Delete scripts, flows and schedules in the folder that the repo no
+    longer has. Only the configured folder is touched."""
+    prefix = f"f/{cfg['windmill']['folder']}/"
+    want_scripts = {f.relative_to(root).with_suffix("").as_posix()
+                    for f in root.rglob("*.py")}
+    want_flows = {f.parent.relative_to(root).as_posix().removesuffix(".flow")
+                  for f in root.rglob("flow.yaml")}
+    want_schedules = {f.relative_to(root).as_posix().removesuffix(".schedule.yaml")
+                      for f in root.rglob("*.schedule.yaml")}
+    a = wm.api
+    schedules = a.get(wm.w + "/schedules/list",
+                      params={"path_start": prefix, "per_page": 100}) or []
+    for path in sorted({x["path"] for x in schedules} - want_schedules):
+        log(f"  schedule {path}: deleting (not in repo)")
+        a.call("DELETE", f"{wm.w}/schedules/delete/{path}", write=True)
+    flows = [p for p in a.get(wm.w + "/flows/list_paths") or [] if p.startswith(prefix)]
+    for path in sorted(set(flows) - want_flows):
+        log(f"  flow {path}: deleting (not in repo)")
+        a.call("DELETE", f"{wm.w}/flows/delete/{path}", write=True)
+    # Deleting a script needs workspace admin rights; archiving doesn't, and
+    # an archived script no longer runs or lists.
+    scripts = [x["path"] for x in a.get(wm.w + "/scripts/list", params={
+        "path_start": prefix, "show_archived": "false", "per_page": 100}) or []]
+    for path in sorted(set(scripts) - want_scripts):
+        log(f"  script {path}: archiving (not in repo)")
+        a.call("POST", f"{wm.w}/scripts/archive/p/{path}", write=True)
 
 
 # ---------------------------------------------------------------- main

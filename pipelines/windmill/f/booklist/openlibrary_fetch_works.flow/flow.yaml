@@ -1,10 +1,11 @@
-# Fetch one Open Library work, keep the response in raw, rebuild its core
-# document, and queue merged or missing works for review.
-# DRAFT: not yet run.
-summary: Open Library - fetch one work
+# Fetch Open Library works, keep the responses in raw, rebuild their core
+# documents, and queue merged or missing works for review. Each Capella step
+# handles the whole batch in one statement, so the cost in Windmill
+# executions grows with fetch time, not with the number of steps.
+summary: Open Library - fetch works
 description: >-
-  Fetches one work from Open Library, stores the response in
-  raw.openlibrary, rebuilds its core.works document with SQL++, and puts
+  Fetches works from Open Library, stores the responses in
+  raw.openlibrary, rebuilds their core.works documents with SQL++, and puts
   redirects and 404s in ops.review_queue.
 value:
   modules:
@@ -12,11 +13,14 @@ value:
       summary: Fetch the work from Open Library
       value:
         type: script
-        path: f/booklist/fetch_openlibrary_work
+        path: f/booklist/fetch_openlibrary_works
         input_transforms:
-          work_id:
+          work_ids:
             type: javascript
-            expr: flow_input.work_id
+            expr: flow_input.work_ids
+          min_interval_s:
+            type: javascript
+            expr: flow_input.min_interval_s
 
     - id: save_raw
       summary: Store the response as-is in raw.openlibrary
@@ -29,20 +33,18 @@ value:
             value: $res:f/booklist/capella
           params:
             type: javascript
-            expr: >-
-              ({work_id: results.fetch.work_id, url: results.fetch.url,
-              status: results.fetch.status, body: results.fetch.body})
+            expr: '({docs: results.fetch.fetched})'
           statement:
             type: static
             value: |
-              UPSERT INTO booklist.`raw`.openlibrary (KEY, VALUE)
-              VALUES ($work_id, {
-                "source": "openlibrary",
-                "url": $url,
-                "status": $status,
-                "fetched_at": NOW_STR(),
-                "body": $body
-              })
+              UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
+              SELECT d.work_id AS k,
+                     {"source": "openlibrary",
+                      "url": d.url,
+                      "status": d.status,
+                      "fetched_at": NOW_STR(),
+                      "body": d.body} AS v
+              FROM $docs AS d
 
     - id: build_core
       summary: Rebuild the core.works document from raw
@@ -55,7 +57,7 @@ value:
             value: $res:f/booklist/capella
           params:
             type: javascript
-            expr: '({work_id: flow_input.work_id})'
+            expr: '({work_ids: results.fetch.work_ids})'
           statement:
             type: static
             value: |
@@ -67,7 +69,7 @@ value:
                        ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END AS ol_authors,
                        r.body.subjects AS subjects,
                        r.fetched_at AS checked_at
-                FROM booklist.`raw`.openlibrary AS r USE KEYS $work_id
+                FROM booklist.`raw`.openlibrary AS r USE KEYS $work_ids
                 WHERE r.status = 200 AND r.body.type.`key` = "/type/work"
               ) AS src
               ON w.ids.openlibrary = src.ol_id
@@ -98,7 +100,7 @@ value:
             value: $res:f/booklist/capella
           params:
             type: javascript
-            expr: '({work_id: flow_input.work_id})'
+            expr: '({work_ids: results.fetch.work_ids})'
           statement:
             type: static
             value: |
@@ -109,16 +111,22 @@ value:
                       "reason": CASE WHEN r.status = 404 THEN "not found"
                                      ELSE "redirected to " || r.body.location END,
                       "queued_at": NOW_STR()} AS v
-              FROM booklist.`raw`.openlibrary AS r USE KEYS $work_id
+              FROM booklist.`raw`.openlibrary AS r USE KEYS $work_ids
               WHERE r.status = 404 OR r.body.type.`key` = "/type/redirect"
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
   properties:
-    work_id:
-      type: string
-      description: Open Library work ID, e.g. OL45804W
-      pattern: ^OL[0-9]+W$
+    work_ids:
+      type: array
+      description: Open Library work IDs, e.g. ["OL45804W"]
+      items:
+        type: string
+        pattern: ^OL[0-9]+W$
+    min_interval_s:
+      type: number
+      description: Seconds between Open Library requests
+      default: 1
   required:
-    - work_id
+    - work_ids

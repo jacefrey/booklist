@@ -1,10 +1,10 @@
-# Monthly: re-check the works whose Open Library data is oldest, one at a
-# time, one second apart (Open Library's rate limits).
-# DRAFT: not yet run.
+# Monthly: re-check the works whose Open Library data is oldest. The batch
+# costs about one Windmill execution per second of fetching (one request a
+# second by default) plus a few for the Capella steps.
 summary: Open Library - refresh oldest works
 description: >-
-  Finds the works in core.works checked longest ago and runs
-  openlibrary_fetch_work for each, sequentially.
+  Finds the works in core.works checked longest ago and passes them to
+  openlibrary_fetch_works as one batch.
 value:
   modules:
     - id: due
@@ -30,27 +30,18 @@ value:
               ORDER BY w.checked_at
               LIMIT $batch_size
 
-    - id: each_work
-      summary: Fetch each work in turn
+    - id: fetch_works
+      summary: Fetch them, store them and rebuild core
       value:
-        type: forloopflow
-        iterator:
-          type: javascript
-          expr: results.due
-        parallel: false
-        skip_failures: true
-        modules:
-          - id: fetch_one
-            sleep:
-              type: static
-              value: 1
-            value:
-              type: flow
-              path: f/booklist/openlibrary_fetch_work
-              input_transforms:
-                work_id:
-                  type: javascript
-                  expr: flow_input.iter.value
+        type: flow
+        path: f/booklist/openlibrary_fetch_works
+        input_transforms:
+          work_ids:
+            type: javascript
+            expr: results.due
+          min_interval_s:
+            type: javascript
+            expr: flow_input.min_interval_s
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
@@ -58,4 +49,7 @@ schema:
   properties:
     batch_size:
       type: integer
-      default: 500
+      default: 250
+    min_interval_s:
+      type: number
+      default: 1

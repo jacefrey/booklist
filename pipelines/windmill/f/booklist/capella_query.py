@@ -2,7 +2,6 @@
 # Every booklist flow uses this script; the statements themselves live in the
 # flow definitions. Values are passed as named parameters ($name), never
 # pasted into the statement text.
-# DRAFT: not yet run.
 from datetime import timedelta
 from typing import TypedDict
 
