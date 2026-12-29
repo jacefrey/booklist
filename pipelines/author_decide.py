@@ -10,8 +10,8 @@ author_xref.py) and writes, for those a rule settles:
 - ops.decisions: one per finding, keyed by the finding's key, status
   accepted. author_xref.py shows the finding as resolved, and the
   apply_decisions flow applies it to core (relinks, identities, work years).
-- ops.upstream: corrections for the source that holds the error, status
-  proposed. Nothing is sent anywhere by this script.
+- ops.upstream: corrections for the source that holds the error, queued as
+  proposed (see upstream_queue.py). Nothing is sent anywhere by this script.
 
 Findings no rule settles stay open for review. The rules:
 - relink: our link redirects, or names another person, or nothing supports it, or the record the
@@ -45,6 +45,7 @@ from f.booklist import name_match as NM  # noqa: E402
 from f.booklist import vault_sources as V  # noqa: E402
 import run_flow as R  # noqa: E402
 from author_xref import same_name  # noqa: E402
+import upstream_queue as U  # noqa: E402
 
 WDQ = "https://query.wikidata.org/sparql"
 
@@ -112,7 +113,7 @@ def main():
     def propose(source, kind, subject, text, **data):
         upstream.append({"k": f"{source}:{kind}:{subject}", "v": {
             "type": "upstream", "source": source, "kind": kind, "subject": subject, "text": text,
-            "data": data, "status": "proposed", "proposed_at": t}})
+            "data": data}})
 
     for r in refs:
         g = golden.get(r["author_id"]) or {}
@@ -196,10 +197,10 @@ def main():
         print(f"  {n}: {txt}")
     if args.dry_run:
         return
-    for coll, docs in (("decisions", decisions), ("upstream", upstream)):
-        for i in range(0, len(docs), 100):
-            q(f"UPSERT INTO booklist.ops.{coll} (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
-              {"docs": docs[i:i + 100]})
+    for i in range(0, len(decisions), 100):
+        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
+          {"docs": decisions[i:i + 100]})
+    U.enqueue(upstream)  # keeps the status and history of proposals already queued
     print("saved")
 
 

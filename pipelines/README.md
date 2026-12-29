@@ -288,6 +288,23 @@ First run, on the 68 authors: 60 decisions (17 relinks, 16 other identities,
 proposals (18 Open Library first-publication dates, 6 Open Library author
 duplicates, 1 VIAF death date, 1 WorldCat duplicate). Nothing has been sent.
 
+`ops.upstream` is a queue with a log. Each correction has a `route` (how it
+would reach the source: `openlibrary_edit`, `openlibrary_merge_request`,
+`report_to_member_library`, `report_to_oclc`), a `page` linking the record,
+a `status` (proposed, approved, rejected, sent, fixed_upstream, withdrawn)
+and a `history` of every status change with who, when and a note.
+
+```sh
+python pipelines/upstream_queue.py list [--source openlibrary] [--status proposed]
+python pipelines/upstream_queue.py set KEY --status approved --note "..."
+```
+
+Re-running `author_decide.py` refreshes a queued correction's text and
+evidence but never its status or history. Nothing sends anything yet. Open
+Library's first-publication year may come from an edition's date rather than
+the work record, so each date correction needs its edition found before it
+is sent.
+
 ISNI is a vault source too (its SRU service, `isni-b` records): each
 contributing library's form of the name, the most-used one taken as the
 record's name. A cached server error is never reused: the next run fetches
