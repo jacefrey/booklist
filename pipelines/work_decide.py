@@ -2,6 +2,13 @@
 """Turn work findings (work_xref.py) into decisions, by explicit rules.
 
     python pipelines/work_decide.py --author "Philip Roth" [--dry-run]
+    python pipelines/work_decide.py year --work WORK_ID --value 1865 \
+        --evidence wikidata:Q92640 --reason "Wikidata Q92640 ... gives 1865"
+
+The year command records an owner's first-publication-year decision for one
+work (kind work_year, key work_year:<work_id>), with the evidence it rests
+on, and refreshes the work's computed satellites. Use it where the rules in
+bv_works.py leave a year null or wrong; a decision outranks every source.
 
 Reads the golden work records work_xref.py saved for the author (and the
 Wikidata records in the vault) and writes accepted decisions to
@@ -34,7 +41,41 @@ q, now = AX.q, AX.now
 COLLECTION = {"Q1279564"}  # short story collection
 
 
+def record_year(work_id, value, evidence, reason, dry=False):
+    w = q("SELECT META(w).id AS id, w.title, w.author_id, w.first_pub_year FROM booklist.core.works AS w "
+          "USE KEYS $k", {"k": [work_id]})
+    if not w:
+        raise SystemExit(f"no work {work_id}")
+    w = w[0]
+    cur = q("SELECT RAW m.first_pub_year FROM booklist.mart.works_current AS m USE KEYS $k", {"k": [work_id]})
+    doc = {"k": f"work_year:{work_id}", "v": {
+        "type": "decision", "kind": "work_year", "entity": "work", "work_id": work_id, "author_id": w["author_id"],
+        "data": {"value": value, "was": cur[0] if cur else w["first_pub_year"], "work_id": work_id,
+                 "evidence": evidence, "wikidata": [e.split(":", 1)[1] for e in evidence if e.startswith("wikidata:")]},
+        "rule": "work_decide.year", "reason": reason, "status": "accepted", "decided_by": "owner",
+        "decided_at": AX.now(), "finding": f"{w['title']}: first-publication year left "
+                                          f"{'null' if not cur or cur[0] is None else cur[0]} by bv_works"}}
+    print(f"{w['title']}: {doc['v']['data']['was']} -> {value} ({reason})")
+    if not dry:
+        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": [doc]})
+    return doc
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "year":
+        ap = argparse.ArgumentParser(prog="work_decide.py year", description="Record a first-publication year.")
+        ap.add_argument("--work", required=True, action="append", help="work ID (repeat for several)")
+        ap.add_argument("--value", required=True, type=int)
+        ap.add_argument("--evidence", required=True, action="append", help="e.g. wikidata:Q92640 (repeatable)")
+        ap.add_argument("--reason", required=True)
+        ap.add_argument("--dry-run", action="store_true")
+        args = ap.parse_args(sys.argv[2:])
+        R.DB["host"] = R.data_api_host()
+        for wid in args.work:
+            record_year(wid, args.value, args.evidence, args.reason, args.dry_run)
+        if not args.dry_run:
+            print("refreshed:", bv_works.refresh(work_ids=set(args.work), quiet=True))
+        return
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--author", required=True)
     ap.add_argument("--dry-run", action="store_true")

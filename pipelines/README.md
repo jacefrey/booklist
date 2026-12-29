@@ -504,6 +504,14 @@ author's life rules out are never chosen (see the module docstring). On
 replaced, 407 where the work item differs, 8 left null for review. With
 `--propose` the Wikidata errors found are queued in `ops.upstream`.
 
+Where the rules leave a year null or wrong, an owner's decision settles it,
+with its evidence:
+
+```sh
+python pipelines/work_decide.py year --work WORK_ID --value 1865 \
+    --evidence wikidata:Q92640 --reason "Wikidata Q92640 gives 1865"
+```
+
 `mart.works_current` (one document per work) assembles the hub's identity
 with the current value of each satellite, the source of each and the
 satellite versions it read. It is the read path for what we know about a
