@@ -254,8 +254,10 @@ proposed author with no findings on our links, sources or names (pen-name
 identities allowed); `--author NAME` confirms named ones; `--dry-run`
 lists them first. On 2026-12-29 the 35 clean authors were confirmed first,
 then 32 more once decisions had resolved their findings (below): 67 of 68
-are confirmed. Joyce Carol Oates stays proposed: two of our ISNI links may be
-pen names or ISNI duplicates, and no rule settles that.
+are confirmed. The last, Joyce Carol Oates, was confirmed once ISNI became a
+vault source: its records showed that two of our ISNI links are her pen
+names (Lauren Kelly, Fernandes), now kept as other identities. All 68 are
+confirmed.
 
 ### Decisions (2026-12-29)
 
@@ -281,10 +283,15 @@ rows marked `other_identity`, and corrected `core.works.first_pub_year` (with
 `author_master` and `author_crosswalk` run it as their last step, so a rebuild
 keeps the decisions.
 
-First run, on the 68 authors: 58 decisions (17 relinks, 14 other identities,
+First run, on the 68 authors: 60 decisions (17 relinks, 16 other identities,
 18 work years from Wikidata, 9 accepted source issues) and 26 upstream
 proposals (18 Open Library first-publication dates, 6 Open Library author
 duplicates, 1 VIAF death date, 1 WorldCat duplicate). Nothing has been sent.
+
+ISNI is a vault source too (its SRU service, `isni-b` records): each
+contributing library's form of the name, the most-used one taken as the
+record's name. A cached server error is never reused: the next run fetches
+it again.
 
 BnF is now a vault source: data.bnf.fr gives the name, years, a biography,
 the VIAF cluster and see-also links to other identities. Its see-also links

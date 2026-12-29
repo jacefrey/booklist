@@ -138,6 +138,7 @@ cache:
     "lc:name-marc": {max_age_days: 180, not_found_days: 30}     # LC name record, full MARC XML
     "viaf:cluster": {max_age_days: 90, not_found_days: 30}      # VIAF cluster JSON
     "bnf:person": {max_age_days: 90, not_found_days: 30}        # data.bnf.fr triples about a person
+    "isni:record": {max_age_days: 90, not_found_days: 30}       # ISNI SRU record (isni-b)
     "wdq:works-by": {max_age_days: 30, not_found_days: 7}       # Wikidata works by an author, with dates
 
 windmill:

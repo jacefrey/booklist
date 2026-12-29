@@ -86,8 +86,9 @@ class Fetcher:
             if r.status_code in (404, 410):
                 return u, 404, None
             if r.status_code == 200:
-                if scheme == "lc":
-                    return u, 200, r.text
+                if "xml" in V.ACCEPT.get(scheme, ""):  # XML is UTF-8 unless it says otherwise
+                    return u, 200, r.content.decode(r.encoding if "charset" in r.headers.get("content-type", "")
+                                                    else "utf-8", errors="replace")
                 try:
                     return u, 200, r.json()
                 except ValueError:
@@ -102,7 +103,8 @@ def policy():
 
 
 def fresh(latest, scheme, max_age_days):
-    if not latest or not latest.get("checked_at"):
+    if not latest or not latest.get("checked_at") or latest.get("status") not in (200, 404):
+        # a server error or a failed request is never an answer worth keeping
         return False
     default, eps = policy()
     rule = {**default, **eps.get(V.ENDPOINT[scheme], {})}

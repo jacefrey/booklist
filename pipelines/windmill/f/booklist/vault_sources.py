@@ -71,7 +71,9 @@ def url(scheme, value):
     return {"openlibrary": f"https://openlibrary.org/authors/{value}.json",
             "wikidata": f"https://www.wikidata.org/wiki/Special:EntityData/{value}.json",
             "lc": f"https://id.loc.gov/authorities/names/{value}.marcxml.xml",
-            "viaf": f"https://viaf.org/viaf/{value}"}.get(scheme)
+            "viaf": f"https://viaf.org/viaf/{value}",
+            "isni": ("https://isni.oclc.org/sru/?operation=searchRetrieve&recordSchema=isni-b"
+                     f"&query=pica.isn+%3D+%22{value}%22")}.get(scheme)
 
 
 def page(scheme, value):
@@ -90,8 +92,9 @@ def page(scheme, value):
 
 FETCHABLE = [s for s in SCHEMES if url(s, "12345678")]
 ENDPOINT = {"openlibrary": "ol:author-record", "wikidata": "wd:entity", "lc": "lc:name-marc",
-            "viaf": "viaf:cluster", "bnf": "bnf:person"}
-ACCEPT = {"lc": "application/xml", "bnf": "application/sparql-results+json"}
+            "viaf": "viaf:cluster", "bnf": "bnf:person",
+            "isni": "isni:record"}
+ACCEPT = {"lc": "application/xml", "isni": "application/xml", "bnf": "application/sparql-results+json"}
 
 
 def empty():
@@ -284,7 +287,34 @@ def parse_bnf(body):
     return a
 
 
-PARSERS = {"openlibrary": parse_openlibrary, "wikidata": parse_wikidata, "lc": parse_lc, "viaf": parse_viaf, "bnf": parse_bnf}
+def parse_isni(xml):
+    """ISNI SRU (isni-b): each contributing library's form of the name. The
+    record's name is the form most of them use; merged ISNIs are its old IDs."""
+    a = empty()
+    if not isinstance(xml, str) or "<ISNIAssigned>" not in xml:
+        return a
+    counts, born = {}, []
+    for m in re.finditer(r"<personalName>(.*?)</personalName>", xml, re.S):
+        block = m.group(1)
+        sur = re.search(r"<surname>(.*?)</surname>", block)
+        fore = re.search(r"<forename>(.*?)</forename>", block)
+        if not sur:
+            continue
+        n = " ".join(x for x in [fore and fore.group(1).strip(), sur.group(1).strip()] if x)
+        counts[n] = counts.get(n, 0) + len(re.findall(r"<source>", block))
+        d = re.search(r"<marcDate>(\d{4})", block)
+        if d:
+            born.append(d.group(1))
+    if counts:
+        ranked = sorted(counts, key=lambda n: -counts[n])
+        a["name"], a["names"] = ranked[0], ranked[1:]
+    a["born"] = max(set(born), key=born.count) if born else None
+    for m in re.finditer(r"<mergedISNI>(\d{15}[\dX])</mergedISNI>", xml):
+        add_link(a, "isni", m.group(1), "mergedISNI")
+    return a
+
+
+PARSERS = {"openlibrary": parse_openlibrary, "wikidata": parse_wikidata, "lc": parse_lc, "viaf": parse_viaf, "bnf": parse_bnf, "isni": parse_isni}
 
 
 def parse(scheme, body):
