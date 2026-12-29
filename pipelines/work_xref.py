@@ -455,6 +455,8 @@ def work_findings(author, w, g, rows):
                 if r.get("year") and e.get("year") and abs(r["year"] - e["year"]) > 1:
                     dates.setdefault(s, {})[i] = (r["year"], e["year"])
                 names = r.get("author_names") or []
+                contrib = [re.sub(r"\s*\(.*\)$", "", c) for c in e.get("contributors") or []]
+                names = [n for n in names if not any(AX.same_name(c, n) for c in contrib if c)]
                 if names and not any(credits_ours(author, name=n) for n in names) and not e["translation"]:
                     add("isbn_author", f"{s}:{i}", f"ISBN {i}: {W.LABELS[s]} credits {'; '.join(names)}.",
                         isbn=i, source=s, names=names)
@@ -697,6 +699,17 @@ def render_work(author, w):
 </section>"""
 
 
+def contributor_role(works, name):
+    """The role an edition record gives this name (translator, illustrator), if any."""
+    for w in works:
+        for e in w["rows"]:
+            for c in e.get("contributors") or []:
+                m = re.match(r"(.*?)\s*\((.*)\)$", c)
+                if m and AX.same_name(m.group(1), name):
+                    return m.group(2).lower()
+    return None
+
+
 def credits_table(author, works):
     """Who each source credits, across all the works and editions: the links back to the author."""
     tally = {}
@@ -717,6 +730,11 @@ def credits_table(author, works):
     for (src, a), what in sorted(tally.items(), key=lambda x: (x[0][0], -len(x[1]))):
         if a.startswith("name:"):
             ok, shown = credits_ours(author, name=a[5:]), esc(a[5:])
+            role = contributor_role(works, a[5:])
+            if not ok and role:
+                rows.append(f'<tr><td>{esc(src)}</td><td>{shown}</td><td>{esc(role)} on the edition, '
+                            f'credited as an author</td><td class="num">{len(what)}</td></tr>')
+                continue
         else:
             ok = credits_ours(author, a)
             n = (author["other_ol"].get(a) or {}).get("name") if a.startswith("openlibrary:") else lab(author, a.split(":", 1)[1])
