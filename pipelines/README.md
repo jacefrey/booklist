@@ -27,6 +27,7 @@ so it also works with Windmill's `wmill sync` command.
 | `windmill/f/booklist/author_master.flow/` | Gives each of our authors the Open Library author ID most of their works carry (`openlibrary_work_authors.py`, `author_master_decide.py`), stores `core.authors` and links works to them, checks every work against its author (`ops.author_checks`), records duplicate Open Library authors (`ops.ol_corrections`), and proposes works by author where a work has the wrong author or none, or ISBNs conflict (`author_resolve.py`; `ops.match_proposals`, method `author`). |
 | `windmill/f/booklist/author_crosswalk.flow/` | Links each author to IDs in other sources (Wikidata, VIAF, LC, GND, ISNI, BnF, WorldCat Entities, Goodreads, LibraryThing) in `core.author_ids`, from Open Library author records (`openlibrary_authors.py`) and Wikidata items that link the author's Open Library key (`wikidata_authors_by_ol.py`); rows built by `author_crosswalk_decide.py`. |
 | `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps go to the cluster's Data API (or, with `--db windmill`, to Windmill as jobs), large lists in batches. For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
+| `author_xref.py` | API vault prototype for authors: stores each source's whole record for an author in `vault`, records same-as and represents links, derives a golden record, and writes an HTML cross-reference matrix (`--author NAME --out DIR`). |
 | `research/authority_benchmark.py` | One-off research: checks a sample of our prize books against library authorities (Library of Congress, VIAF, WorldCat Entities, BnF, GND, ISNI, Wikidata, Open Library). Not deployed to Windmill. See `docs/research/2026-12-29-authority-benchmark.md`. |
 | `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
 | `windmill/f/booklist/openlibrary_refresh_works.flow/` | Finds the works checked longest ago (none within 30 days) and passes them to the flow above as one batch. |
@@ -197,3 +198,38 @@ Wikidata item for its LC ID follow (`found_via: lc`, `wikidata_by_lc`). A
 name alone isn't accepted (common names match other people), nor is an Open
 Library author's bibliography, which can merge people with the same name.
 The decide step's `lc_fallback` output counts outcomes. The flow rebuilds the whole collection each run, from the cache.
+
+## API vault prototype: authors (2026-12-29)
+
+`author_xref.py` tries the design in
+`docs/architecture/2026-12-29-api-vault.md` on one author at a time.
+
+- **Hub:** `core.authors` stands in for the author hub; `vault.identifier`
+  holds every identifier seen (`wikidata:Q78494`, `lc:n79109681`, ...).
+- **Satellites:** `vault.response` holds whole records as returned: Open
+  Library author JSON, Wikidata entity JSON, Library of Congress MARC XML and
+  VIAF cluster JSON, keyed `resp:<identifier>:<content hash>`. A refetch adds
+  a satellite only when the content changed; `latest:<identifier>` points at
+  the current one and records when it was last checked. Freshness rules are
+  the `ol:author-record`, `wd:entity`, `lc:name-marc` and `viaf:cluster`
+  entries under `cache` in `config.yaml`.
+- **Links:** `vault.same_as` holds what each record says it is the same as
+  (`same_as:<from>><to>`, with the property and response behind it);
+  `vault.represents` holds our author's identifiers from `core.author_ids`.
+  Records that the sources point at but we haven't linked are fetched too
+  (one hop) and shown as "found via a link".
+- **Golden record:** one identifier per scheme wins by support (records
+  pointing at it, plus records it points back to); redirects lose. Name,
+  dates, description and places come from the winning records by fixed
+  order (LC, then Wikidata, Open Library, VIAF); other names are their
+  union. Stored in `vault.golden` with the source of each value and a list
+  of findings.
+- **Matrix:** one column per record (ours first), one row per attribute and
+  identifier scheme; cells are coloured by agreement with the golden record.
+
+Parsers are in `windmill/f/booklist/vault_sources.py`, separate from fetching,
+so stored records can be read again when the rules change. Wikidata's
+`wbgetentities` API refused requests from this environment (429) and lobid
+(GND) is not reachable, so Wikidata is read from `Special:EntityData` and GND
+only appears as identifiers.
+
