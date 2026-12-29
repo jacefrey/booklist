@@ -475,3 +475,32 @@ rejected term or overrides an assigned one. The `apply_decisions` flow's
 The `wikidata` command also lists works we class as novels that Wikidata
 calls short story collections (22 at the first run).
 
+### Business Vault: computed satellites for works; the works mart (2026-12-29)
+
+```sh
+python pipelines/bv_works.py --all [--dry-run]
+```
+
+The work hub (`core.works`) is identity: our UUID and business keys. What we
+conclude about a work lives in computed satellites attached to it, one per
+rule family: `bv.work_title` (display and original title), `bv.work_publication`
+(first-publication year), `bv.work_form` (form class and form terms),
+`bv.work_language` (original language). Each keeps insert-only versions
+(`v:<work_id>:<hashdiff>`, linked to the previous one) and a `cur:<work_id>`
+pointer. A version is added only when a value, its method, its evidence or
+the rule version changes; a rerun adds nothing. Every value records its
+method (source selection, standardisation, manual or rule decision, none),
+source, evidence, reason and the candidates considered; a value nothing
+supports is null with a reason. Decisions (`ops.decisions`, with optional
+effective_from/until) outrank every source. Ties break by a stable order.
+
+Rule version 1 is a faithful port of the v2 values: nothing changes without
+a decision, and disagreements (218 Wikidata years more than a year away)
+are kept as candidates and listed. A Wikidata item is trusted only if one
+of its titles matches ours.
+
+`mart.works_current` (one document per work) assembles the hub's identity
+with the current value of each satellite, the source of each and the
+satellite versions it read: the read path for consumers. The hub's own v2
+attributes are left in place for now; `apply_decisions` still writes them.
+

@@ -35,6 +35,11 @@ capella:
     # response satellites, same-as and represents links, golden records.
     # embodiment: work -> edition; authorship: work or edition -> author, as each source says
     vault: [identifier, response, same_as, represents, golden, embodiment, authorship, composition]
+    # Business Vault: computed satellites on the hubs (bv_works.py), one per rule
+    # family, insert-only versions (v:<hub>:<hashdiff>) and a cur:<hub> pointer.
+    bv: [work_title, work_publication, work_form, work_language]
+    # Current-state marts for consumers: each hub's identity and current values.
+    mart: [works_current]
   indexes:
     - name: master_v2_by_tab
       keyspace: raw.master_v2
@@ -98,6 +103,9 @@ capella:
     - name: composition_by_work
       keyspace: vault.composition
       definition: CREATE INDEX composition_by_work ON booklist.vault.composition(work_id)
+    - name: works_current_by_author
+      keyspace: mart.works_current
+      definition: CREATE INDEX works_current_by_author ON booklist.mart.works_current(author_id)
     - name: embodiment_by_work
       keyspace: vault.embodiment
       definition: CREATE INDEX embodiment_by_work ON booklist.vault.embodiment(work_id)

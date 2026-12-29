@@ -150,7 +150,7 @@ def cluster(author, works, verdicts=None):
 
 def pick(ed, attr, work_year):
     for s in ORDER[attr]:
-        for m in [m for m in ed["members"] if m["src"] == s]:
+        for m in sorted((m for m in ed["members"] if m["src"] == s), key=lambda m: m["id"]):  # stable tie-break
             r = m["rec"]
             v = r.get("year") if attr == "year" else r.get(attr)
             if attr == "year" and s == "openlibrary" and v and work_year and v < work_year:
