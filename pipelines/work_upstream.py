@@ -51,7 +51,9 @@ import work_xref as WX  # noqa: E402
 
 PLACEHOLDER = WX.PLACEHOLDER
 ISBN_GROUPS = W.ISBN_GROUPS
-OL_LANG = {"pt": "por", "fr": "fre", "es": "spa", "de": "ger", "it": "ita", "nl": "dut", "ja": "jpn", "en": "eng"}
+OL_LANG = {"pt": "por", "fr": "fre", "es": "spa", "de": "ger", "it": "ita", "nl": "dut", "ja": "jpn", "en": "eng",
+           "ko": "kor", "ru": "rus", "tr": "tur", "pl": "pol", "no": "nor", "sv": "swe", "da": "dan", "he": "heb",
+           "zh": "chi"}  # MARC language codes
 WD_LANG = {"en": "Q1860", "pt": "Q5146", "fr": "Q150", "es": "Q1321", "de": "Q188"}
 WD_FORM = {"novel": "Q8261", "stories": "Q1279564"}
 
@@ -96,6 +98,14 @@ def main():
             agreed = set(years.values())
             if e.get("year") and gy and e["year"] < gy:
                 new = next(iter(agreed)) if len(agreed) == 1 else None
+                if new and (new == e["year"] or new < gy):
+                    # the other sources agree with Open Library: the edition date stands, and the work's
+                    # year is what needs checking
+                    held.append(f"{title}: Open Library edition {k} is dated {e['year']}, before the work ({gy}), "
+                                f"and {', '.join(W.LABELS[s] for s in years)} agree{'s' if len(years) == 1 else ''} "
+                                f"({new}): check the work's year, not the edition")
+                    done.add(k)
+                    continue
                 propose("openlibrary", "edition_date", k,
                         f"\"{title}\": Open Library edition {k} is dated \"{e.get('date')}\", before the work was "
                         f"published ({gy}). " + (f"{', '.join(W.LABELS[s] for s in years)} date{'s' if len(years) == 1 else ''} "
@@ -112,9 +122,11 @@ def main():
                         edition=k, isbn=e["isbn"], was=e.get("date"), value=new, evidence=years)
                 done.add(k)
             # placeholder or vendor author records
+            # only author records that were fetched and have a name: a failed fetch is not a placeholder
             junk = [a for a in e["authors"] if a not in author["ol_ids"]
-                    and (PLACEHOLDER.match((author["other_ol"].get(a) or {}).get("name") or "")
-                         or len(((author["other_ol"].get(a) or {}).get("name") or "").strip(" .")) <= 2)]
+                    and (author["other_ol"].get(a) or {}).get("name")
+                    and (PLACEHOLDER.match(author["other_ol"][a]["name"])
+                         or len(re.sub(r"[^A-Za-z]", "", author["other_ol"][a]["name"])) <= 1)]
             if junk:
                 ours_too = any(a in author["ol_ids"] for a in e["authors"])
                 names = ", ".join(f"{ol_id(a)} (\"{author['other_ol'][a]['name']}\")" for a in junk)
@@ -130,15 +142,23 @@ def main():
                 db = (db or "").split("-")[0] or None
                 grp = next((l for p, l in ISBN_GROUPS if isbn and isbn.startswith(p)), None)
                 lg = db or grp
-                if lg and lg != (w["golden"]["language"][0] or "en"):
+                if lg and lg != (w["golden"]["language"][0] or "en") and lg not in OL_LANG:
+                    held.append(f"{title}: Open Library edition {k} has no language; {lg} has no Open Library "
+                                f"language code in OL_LANG yet")
+                elif lg and lg != (w["golden"]["language"][0] or "en"):
                     propose("openlibrary", "edition_language", k,
                             f"\"{title}\": Open Library edition {k} (\"{e['title']}\", {'; '.join(e['publisher'])}) has no "
                             f"language. {'ISBNdb gives ' + db if db else 'Its ISBN is registered in a ' + lg + ' group'}"
                             + (f"{', and its ISBN group agrees' if db and grp == db else ''}: set /languages/{OL_LANG.get(lg, lg)}."),
-                            edition=k, value=OL_LANG.get(lg, lg), isbndb=db, isbn_group=grp)
+                            edition=k, value=OL_LANG[lg], isbndb=db, isbn_group=grp)
         for f in w["findings"]:
             d = f["data"]
             if f["check"] == "ol_duplicate_edition":
+                if any(v["verdict"] in ("ol_wrong", "ol_typo") for k_, v in verdicts.items()
+                       if k_.endswith(":" + d["isbn"])):
+                    held.append(f"{title}: Open Library has several records for ISBN {d['isbn']}, but the ISBN "
+                                f"arbiter says a record holds it wrongly: no merge proposed")
+                    continue
                 eds = [ol_id(x) for x in d["editions"]]
                 propose("openlibrary", "merge_editions", d["isbn"],
                         f"\"{title}\": Open Library has {len(eds)} edition records for ISBN {d['isbn']} "
@@ -173,7 +193,8 @@ def main():
                       "LAST|P31|Q7725634", f"LAST|P7937|{WD_FORM[w['form']]}" if w.get("form") in WD_FORM else None,
                       f"LAST|P50|{ol_id(wd_author)}" if wd_author else None, f'LAST|P1476|en:"{title}"',
                       f"LAST|P577|+{gy}-00-00T00:00:00Z/9" if gy else None,
-                      f"LAST|P407|{WD_LANG.get(w['golden']['language'][0] or 'en')}", f'LAST|P648|"{w["ol"]}"']
+                      f"LAST|P407|{WD_LANG[w['golden']['language'][0] or 'en']}"
+                      if (w['golden']['language'][0] or 'en') in WD_LANG else None, f'LAST|P648|"{w["ol"]}"']
                 propose("wikidata", "create_item", w["ol"],
                         f"\"{title}\" ({gy}, {author['name']}) has no Wikidata item: create one (literary work, "
                         f"{w.get('form')}, author {ol_id(wd_author) if wd_author else '?'}, published {gy}, Open Library "

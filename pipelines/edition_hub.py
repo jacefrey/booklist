@@ -133,9 +133,10 @@ def cluster(author, works, verdicts=None):
                     or any(WX.same_title(r["title"], m["rec"].get("title") or "") for m in ms)
                 names = r.get("author_names") or []
                 ours = any(WX.credits_ours(author, name=n) for n in names)
-                # a different title is a translation's when the record credits our author;
-                # with another author too, the source has given the ISBN to another book
-                ok = same or ours or not names
+                elsewhere = not same and other_work(author, r["title"], ms[0]["work"]["id"])
+                # a different title is a translation's when the record credits our author (unless it is
+                # another of our author's works); with another author, or none, the arbiter decides
+                ok = same or (ours and not elsewhere)
                 v = verdicts.get(f"{s}:{i}")
                 if v and v["verdict"] == "same_book":
                     ok = True
@@ -256,22 +257,35 @@ def save(author, eds):
             "isbns": e["isbns"], "members": [m["id"] for m in e["members"]],
             "rejected": [r["id"] for r in e["rejected"]], "notes": e["notes"], "built_at": t}})
     hubs = sorted({e["hub"] for e in eds})
-    # a rebuild replaces this author's edition links: drop the old ones first
-    old = q("SELECT RAW META(r).id FROM booklist.vault.represents AS r WHERE r.hub IN "
-            "(SELECT RAW 'edition:' || META(c).id FROM booklist.core.editions AS c WHERE c.author_id = $a)",
-            {"a": author["id"]})
-    if old:
-        q("DELETE FROM booklist.vault.represents USE KEYS $k", {"k": old})
-    stale = q("SELECT RAW META(c).id FROM booklist.core.editions AS c WHERE c.author_id = $a AND "
-              "'edition:' || META(c).id NOT IN $h", {"a": author["id"], "h": hubs})
-    if stale:
-        q("DELETE FROM booklist.core.editions USE KEYS $k", {"k": stale})
-        q("DELETE FROM booklist.vault.golden USE KEYS $k", {"k": [f"edition:{s}" for s in stale]})
+    # the author's hubs and links before this build (their represents links are what keeps UUIDs stable)
+    before = q("SELECT RAW 'edition:' || META(c).id FROM booklist.core.editions AS c WHERE c.author_id = $a",
+               {"a": author["id"]})
+    # write first, then remove what this build no longer has: a failure part-way leaves the old links in
+    # place, so the next run still finds them and keeps the same UUIDs
     for coll, ds in (("core.editions", core), ("vault.represents", reps), ("vault.embodiment", emb),
                      ("vault.golden", gold)):
         for n in range(0, len(ds), 200):
             q(f"UPSERT INTO booklist.{coll} (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": ds[n:n + 200]})
-    return {"editions": len(core), "represents": len(reps), "embodiment": len(emb), "stale_removed": len(stale)}
+    scope = sorted(set(before) | set(hubs))
+    keep_r, keep_e = {d["k"] for d in reps}, {d["k"] for d in emb}
+    old_r = [k for k in q("SELECT RAW META(r).id FROM booklist.vault.represents AS r WHERE r.hub IN $h",
+                          {"h": scope}) if k not in keep_r]
+    old_e = [k for k in q("SELECT RAW META(e).id FROM booklist.vault.embodiment AS e WHERE e.edition_id IN $h",
+                          {"h": scope}) if k not in keep_e]
+    for coll, ks in (("vault.represents", old_r), ("vault.embodiment", old_e)):
+        for n in range(0, len(ks), 500):
+            q(f"DELETE FROM booklist.{coll} USE KEYS $k", {"k": ks[n:n + 500]})
+    stale = [h.split(":", 1)[1] for h in before if h not in set(hubs)]
+    if stale:
+        q("DELETE FROM booklist.core.editions USE KEYS $k", {"k": stale})
+        q("DELETE FROM booklist.vault.golden USE KEYS $k", {"k": [f"edition:{s}" for s in stale]})
+    return {"editions": len(core), "represents": len(reps), "embodiment": len(emb), "stale_removed": len(stale),
+            "links_removed": len(old_r) + len(old_e)}
+
+
+def other_work(author, title, work_id):
+    """True if the title is that of another of our author's works (the ISBN is filed under the wrong one)."""
+    return any(w["id"] != work_id and WX.same_title(title, w.get("title")) for w in author.get("works") or [])
 
 
 def load(name, verdicts=None):

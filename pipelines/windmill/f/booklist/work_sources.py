@@ -110,8 +110,9 @@ def page(scheme, value):
 # ISBN-13 registration groups that imply a language (only unambiguous ones).
 ISBN_GROUPS = [("97865", "pt"), ("97885", "pt"), ("978972", "pt"), ("978989", "pt"), ("9782", "fr"),
                ("97884", "es"), ("9783", "de"), ("97888", "it"), ("97890", "nl"), ("97894", "nl"), ("9784", "ja"),
-               ("97889", "ko"), ("9785", "ru"), ("97875", "tr"), ("978605", "tr"), ("97883", "pl"), ("97882", "no"),
-               ("97891", "sv"), ("97887", "da"), ("978965", "he"), ("9787", "zh")]
+               ("97889", "ko"), ("9785", "ru"), ("978975", "tr"), ("978605", "tr"), ("97883", "pl"), ("97882", "no"),
+               ("97891", "sv"), ("97887", "da"), ("978965", "he"), ("9787", "zh"),
+               ("97910", "fr"), ("97911", "ko"), ("97912", "it")]
 
 
 def isbn_language(isbn):
@@ -165,6 +166,8 @@ def split_isbn(i13, ranges):
 
 def isbn13(x):
     s = re.sub(r"[^0-9Xx]", "", str(x or ""))
+    if not re.fullmatch(r"\d{13}|\d{9}[\dXx]", s):  # X only as an ISBN-10's check digit
+        return None
     if len(s) == 13 and s.isdigit():
         return s
     if len(s) == 10:
@@ -459,7 +462,10 @@ def parse_dc(xml, src, isbn=None):
             continue
         title = (f.get("title") or [None])[0]
         title = re.split(r" / ", title)[0] if title else None
-        authors = [re.sub(r"\s*\(.*?\)|\..*$", "", a) for a in f.get("creator", [])]
+        # "Coetzee, J. M. (1940-....)" -> "Coetzee, J. M.": drop the dates, keep the initials
+        authors = [re.sub(r"[\s,]*\d{3,4}-?(\d{3,4}|\.{2,4})?\.?\s*$", "", re.sub(r"\s*\(.*?\)", "", a)).strip(" ,")
+                   for a in f.get("creator", [])]
+        authors = [a for a in authors if a]
         out.append(witness(src, f"{src}:{isbn}#{n + 1}", title,
                            [V.direct_order(a) if "," in a else a for a in authors],
                            "; ".join(f.get("publisher", [])) or None, (f.get("date") or [None])[0], None, isbns))

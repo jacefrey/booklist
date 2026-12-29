@@ -134,11 +134,15 @@ class Arbiter:
             or WX.same_title(r["title"], d["work"]["title"])
         wlang = d["work"]["golden"]["language"][0] or "en"
         glang = W.isbn_language(d["isbn"])
+        if ours and not same and EH.other_work(a, r["title"], d["work"]["id"]):
+            return None, (f"{W.LABELS[d['source']]} credits our author, but \"{r['title']}\" is another of their "
+                          f"works: the ISBN may be filed under the wrong one")
         if ours:
             return "same_book", f"{W.LABELS[d['source']]} credits our author ({ours[0]}); the title is a variant or a translation's"
         if same and not others:
             return "same_book", f"{W.LABELS[d['source']]} has the same title and credits no other author"
-        if not latin(r["title"]) and glang and glang != wlang:
+        if not latin(r["title"]) and glang and glang != wlang and not [n for n in others if latin(n)]:
+            # (a name in another script can't be compared with ours: a translation credits the author so)
             return "same_book", (f"{W.LABELS[d['source']]}'s title is in another script and the ISBN is registered "
                                  f"in a {glang} group: a translation")
         if same:
@@ -156,8 +160,9 @@ class Arbiter:
         typo = []
         for m in d["ol"]:
             raw = self.raw.get(m["id"]) or {}
-            for f in ("isbn_10", "isbn_13"):
-                for x in raw.get(f, []):
+            vals = [x for f in ("isbn_10", "isbn_13") for x in raw.get(f, [])]
+            if not any(W.valid_isbn(x) and W.isbn13(x) == i for x in vals):  # held validly too: no typo
+                for x in raw.get("isbn_10", []):  # a typo shows only by conversion from an ISBN-10
                     if W.isbn13(x) == i and not W.valid_isbn(x):
                         typo.append((m["id"], x))
             srcs = raw.get("source_records") or []
@@ -167,7 +172,14 @@ class Arbiter:
             elif any(s.startswith(STRONG) for s in srcs) or raw.get("ocaid"):
                 ev.append(("ours", 2, f"Open Library {m['id'].split(':', 1)[1]} comes from a library record or a scan "
                                       f"({', '.join(srcs) or 'ocaid ' + raw.get('ocaid')})"))
-        for oid, x in typo:
+        # provenance counts once per side, however many duplicate records carry it
+        seen, kept = set(), []
+        for e in ev:
+            if (e[0], e[1]) not in seen:
+                seen.add((e[0], e[1]))
+                kept.append(e)
+        ev = kept
+        for oid, x in typo[:1]:
             ev.append(("other", 3, f"Open Library {oid.split(':', 1)[1]} holds ISBN {x}, whose check digit is invalid; "
                                    f"converted to ISBN-13 it becomes {i}"))
         # pages
@@ -206,17 +218,23 @@ class Arbiter:
             recs.append(W.witness("lccat", f"lccat:{i}", lc["title"], lc["author_names"], "; ".join(lc["publisher"]),
                                   lc.get("date"), lc.get("pages"), lc["isbn"]))
         recs += self.wikidata(i)
+        members = {m["id"] for m in d["edition"]["members"]}
+        counted = set()  # one vote per source and side: two DNB records for one ISBN are one witness
         for w in recs:
+            if w["id"] in members:
+                continue  # already in the cluster: the claim, not an independent witness
             side = self.side(w, d, other_title, other_names)
             if w["src"] == "ol-isbn":
                 if w["id"] == f"openlibrary:{d['work']['ol']}" or side == "ours":
                     continue  # our own work holding it is the claim, not a witness
-                if any(x in a["ol_ids"] for x in w.get("author_ids", [])):
+                if any(x in a["ol_ids"] for x in w.get("author_ids", [])) or ("ol-isbn", "other") in counted:
                     continue
+                counted.add(("ol-isbn", "other"))
                 ev.append(("other", 1, f"Open Library also files it under {w['id'].split(':', 1)[1]} "
                                        f"\"{w['title']}\" ({', '.join(w['authors'][:2])})"))
                 continue
-            if side:
+            if side and (w["src"], side) not in counted:
+                counted.add((w["src"], side))
                 ev.append((side, 2, f"{W.LABELS.get(w['src'], w['src'])} {w['id'].split(':', 1)[1]}: \"{w['title']}\" "
                                     f"({', '.join(w['authors'][:2]) or 'no author'})"))
         return ev, typo, [w["src"] for w in recs]
@@ -355,14 +373,14 @@ def proposals(vs, bad):
                 n = sum(1 for t in v["typo"] if t["written"] == written)
                 printed = (f" {n} Open Library records hold the same number, so the book may print it that way."
                            if n > 1 else "")
-                propose("openlibrary", "fix_isbn", oid,
+                propose("openlibrary", "fix_isbn", f"{oid}:{written}",
                         f"Open Library {oid} (\"{v['our_title']}\") holds ISBN {written}, whose check digit is invalid; "
                         f"converted to ISBN-13 it becomes {v['isbn']}, which is \"{v['other_title']}\".{printed} Check it "
                         f"against the book; keep it, if at all, only as an invalid ISBN-10, with no ISBN-13 derived from it."
                         + fix,
                         edition=oid, isbn=v["isbn"], written=written, candidate=cand, verdict=v["verdict"])
             elif v["verdict"] == "ol_wrong":
-                propose("openlibrary", "remove_isbn", oid,
+                propose("openlibrary", "remove_isbn", f"{oid}:{v['isbn']}",
                         f"Open Library {oid} (\"{v['our_title']}\") has ISBN {v['isbn']}, which belongs to "
                         f"\"{v['other_title']}\" ({', '.join(v['other_authors'][:2])}). Evidence: {ev}." + fix,
                         edition=oid, isbn=v["isbn"], candidate=cand, verdict=v["verdict"])
@@ -378,7 +396,7 @@ def proposals(vs, bad):
         propose("openlibrary", "invalid_isbn", f"{oid}:{b['written']}",
                 f"Open Library {oid} (\"{b['title']}\") has {b['field']} {b['written']}, whose check digit is "
                 f"invalid. Check it against the book.", edition=oid, written=b["written"], field=b["field"])
-    return props
+    return list({p["k"]: p for p in props}.values())  # one per key: ISBNdb and LC can dispute one ISBN
 
 
 def main():

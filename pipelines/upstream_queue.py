@@ -95,6 +95,22 @@ def enqueue(docs, by="author_decide"):
           "WHEN NOT MATCHED THEN INSERT r.v", {"rows": rows[i:i + 100]})
 
 
+def rekey(pairs, by):
+    """Move proposals to new keys (when a tool's key scheme changes), keeping status and history.
+    pairs: [(old key, new key)]. A new key that exists already is left alone."""
+    t = now()
+    for old, new in pairs:
+        d = q("SELECT RAW u FROM booklist.ops.upstream AS u USE KEYS $k", {"k": [old]})
+        if not d or q("SELECT RAW 1 FROM booklist.ops.upstream AS u USE KEYS $k", {"k": [new]}):
+            continue
+        v = d[0]
+        v["history"] = (v.get("history") or []) + [{"status": v.get("status"), "at": t, "by": by,
+                                                     "note": f"key changed from {old}"}]
+        v["subject"] = new.split(":", 2)[2]
+        q("UPSERT INTO booklist.ops.upstream (KEY k, VALUE v) SELECT $k AS k, $v AS v", {"k": new, "v": v})
+        q("DELETE FROM booklist.ops.upstream USE KEYS $k", {"k": [old]})
+
+
 def normalize():
     docs = q("SELECT META(u).id AS k, u.source, u.kind, u.subject, u.data, u.status, u.proposed_at, u.history "
              "FROM booklist.ops.upstream AS u WHERE u.source IS VALUED")

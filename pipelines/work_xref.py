@@ -180,19 +180,30 @@ def same_title(a, b):
 
     def forms(t):
         t = html.unescape(str(t))
-        n = NM.norm_title(t)
-        head = NM.norm_title(re.split(r"[.!?]\s", t + " ")[0])
-        return {x for x in (n, head) if x}
+        out = [NM.norm_title(t), NM.norm_title(re.split(r"\s*(?::|\(|\[|\s[-\u2013\u2014]\s)", t)[0])]  # main title
+        m = re.match(r"(.+?[.!?])\s", t + " ")
+        if m and not ABBREV.search(m.group(1)) and len(m.group(1).split()) >= 2:
+            out.append(NM.norm_title(m.group(1)))  # a first sentence, not "Mrs." or "Dr."
+        return {x for x in out if x}
 
     xs, ys = forms(a), forms(b)
     if not xs or not ys:
         return None  # a title in a script we can't compare
     for x in xs:
         for y in ys:
-            if x == y or x.replace(" ", "") == y.replace(" ", "") or \
-                    (len(x) > 4 and len(y) > 4 and (x in y or y in x)):
+            if x == y or x.replace(" ", "") == y.replace(" ", ""):
+                return True
+            short, long_ = sorted((x, y), key=len)
+            # a subtitle run on without punctuation ("Portnoy's Complaint Special Archive Edition"), or
+            # "Goodbye, Columbus and Five Short Stories": the shorter title starts the longer at a word
+            # boundary and has two significant words, so "Night" is not "Nightwood" or "Night Train"
+            words = [t for t in short.split() if t not in ("the", "a", "an")]
+            if len(words) >= 2 and len(short) >= 8 and long_.startswith(short + " "):
                 return True
     return False
+
+
+ABBREV = re.compile(r"(?:^|\s)(mr|mrs|ms|dr|st|jr|sr|no|vol|pt|ch|[a-z])\.$", re.I)
 
 
 def norm_pub(p):

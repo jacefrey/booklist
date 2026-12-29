@@ -296,6 +296,12 @@ def same_name(a, b):
     lb = NM.ascii_low(V.direct_order(b)).split()[-1:] if b else []
     if not ta or not tb or la != lb:
         return False
+    # given names must agree: both sides need one, and their first initials must match
+    # (otherwise "E. L. Doctorow" = "Cory Doctorow" and "Philip Roth" = "Roth")
+    ga = NM.ascii_low(V.direct_order(a)).replace(".", " ").split()[:-1]
+    gb = NM.ascii_low(V.direct_order(b)).replace(".", " ").split()[:-1]
+    if not ga or not gb or ga[0][:1] != gb[0][:1]:
+        return False
     short, long_ = sorted((set(ta), set(tb)), key=len)
     return short <= long_
 

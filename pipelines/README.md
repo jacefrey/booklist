@@ -278,8 +278,12 @@ counting it.
 The `apply_decisions` flow applies decisions to core: Open Library relinks on
 `core.authors` (the old ID kept in `ids.openlibrary_duplicates`), replaced
 crosswalk rows marked `duplicate`, new rows for relinks and additions, pen-name
-rows marked `other_identity`, and corrected `core.works.first_pub_year` (with
-`first_pub_year_from` naming the decision). `master_v2_build_core`,
+rows marked `other_identity`, and works' Open Library relinks (`work_relink`,
+the old ID kept in `ids.openlibrary_was`). Only decisions accepted and within
+their effective period apply. Work years, forms and form terms are not
+written to the hub: `bv_works.py` turns those decisions into computed
+satellites (it used to write `first_pub_year` with `first_pub_year_from`;
+hubs written that way are read correctly). `master_v2_build_core`,
 `author_master` and `author_crosswalk` run it as their last step, so a rebuild
 keeps the decisions.
 
@@ -445,9 +449,8 @@ Awards stay on the collection, the work our lists name.
 `work_decide.py --author NAME` turns work findings into decisions: a work we
 class as a novel whose Wikidata item is a short story collection (with
 parts, or Open Library subjects saying short stories) becomes
-`work_form = stories`. The `apply_decisions` flow's new `work_forms` step
-writes it to `core.works.form_class`, with `form_class_from` naming the
-decision. A story cycle Wikidata calls a novel (The Dew Breaker) stays open:
+`work_form = stories`, which the work's form satellite (`bv_works.py`) then
+uses. A story cycle Wikidata calls a novel (The Dew Breaker) stays open:
 that is our call.
 
 ### Form terms (2026-12-29)
@@ -458,7 +461,6 @@ python pipelines/form_terms.py wikidata --all
 python pipelines/form_terms.py assign --work TITLE --author NAME --terms short_story_cycle,novel_in_stories --reason TEXT
 python pipelines/form_terms.py remove --work TITLE --author NAME --terms TERM
 python pipelines/form_terms.py list [--term TERM]
-python pipelines/run_flow.py f/booklist/apply_decisions
 ```
 
 A controlled vocabulary (`form_terms` in config.yaml: novel, novella, short
@@ -469,8 +471,9 @@ scope. Terms are not mutually exclusive. Each term on a work is a decision
 (`form_term:<work_id>:<term>`) from the Wikidata rule (the item found by
 P648 names the term's item as form, class or genre) or from an `assign`
 with a reason; `remove` rejects one, and the Wikidata rule never re-adds a
-rejected term or overrides an assigned one. The `apply_decisions` flow's
-`form_terms` step writes `core.works.form_terms` as `[{term, from}]`.
+rejected term or overrides an assigned one (`author_xref.save_decisions`,
+the one writer for all decision tools). Each change refreshes the work's
+form satellite, so `mart.works_current.form_terms` follows at once.
 
 The `wikidata` command also lists works we class as novels that Wikidata
 calls short story collections (22 at the first run).
