@@ -62,6 +62,17 @@ def page(scheme, value):
 
 # ---------------------------------------------------------------- ISBNs
 
+# ISBN-13 registration groups that imply a language (only unambiguous ones).
+ISBN_GROUPS = [("97865", "pt"), ("97885", "pt"), ("978972", "pt"), ("978989", "pt"), ("9782", "fr"),
+               ("97884", "es"), ("9783", "de"), ("97888", "it"), ("97890", "nl"), ("97894", "nl"), ("9784", "ja"),
+               ("97889", "ko"), ("9785", "ru"), ("97875", "tr"), ("978605", "tr"), ("97883", "pl"), ("97882", "no"),
+               ("97891", "sv"), ("97887", "da"), ("978965", "he"), ("9787", "zh")]
+
+
+def isbn_language(isbn):
+    return next((l for p, l in ISBN_GROUPS if isbn and isbn.startswith(p)), None)
+
+
 def isbn13(x):
     s = re.sub(r"[^0-9Xx]", "", str(x or ""))
     if len(s) == 13 and s.isdigit():

@@ -26,6 +26,7 @@ satellite (insert-only when it changes). The script also writes:
 """
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
@@ -48,6 +49,10 @@ from author_decide import works_by  # noqa: E402
 q, now, esc, cell = AX.q, AX.now, AX.esc, AX.cell
 VAULT = AX.VAULT
 WDQ = "https://query.wikidata.org/sparql"
+
+# Placeholder, vendor and junk author records seen in bookseller imports.
+PLACEHOLDER = re.compile(r"^(n/?a|unknown|anonymous \(publisher\)|various|various artists|.*\bstaff|.*\bpublishing"
+                         r"|.*\bpublishers?|.*\bbooks)$", re.I)
 
 # Wikidata forms that match ours (core.works.form_class).
 FORMS = {"novel": {"Q8261", "Q7725634", "Q1318295", "Q571", "Q47461344"},
@@ -159,10 +164,25 @@ def credits_ours(author, ident=None, name=None):
 # ---------------------------------------------------------------- comparing values
 
 def same_title(a, b):
+    """Titles match after case, accents, punctuation, spacing and subtitles are set aside."""
     if not a or not b:
         return None
-    x, y = NM.norm_title(a), NM.norm_title(b)
-    return x == y or (len(x) > 4 and len(y) > 4 and (x in y or y in x))
+
+    def forms(t):
+        t = html.unescape(str(t))
+        n = NM.norm_title(t)
+        head = NM.norm_title(re.split(r"[.!?]\s", t + " ")[0])
+        return {x for x in (n, head) if x}
+
+    xs, ys = forms(a), forms(b)
+    if not xs or not ys:
+        return None  # a title in a script we can't compare
+    for x in xs:
+        for y in ys:
+            if x == y or x.replace(" ", "") == y.replace(" ", "") or \
+                    (len(x) > 4 and len(y) > 4 and (x in y or y in x)):
+                return True
+    return False
 
 
 def norm_pub(p):
@@ -277,6 +297,13 @@ def edition_rows(author, w, g):
         if e["src"] == "wikidata":
             e["language"] = [lab(author, x) for x in e["language"]]
             e["publisher"] = [lab(author, x) for x in e["publisher"]]
+        if not langs:  # no language on the record: ISBNdb's, else the ISBN's registration group
+            db = {lang(str(l).split("-")[0]) for i in e["isbn"]
+                  for l in ((author["isbn"].get(i) or {}).get("isbndb") or {}).get("language") or []}
+            langs = {x for x in db if x} or {x for x in map(W.isbn_language, e["isbn"]) if x}
+            e["language_guess"] = sorted(langs)
+        if e.get("title") and not re.search(r"[A-Za-z]", e["title"]):
+            langs = langs or {"other"}
         e["translation"] = bool(langs) and glang not in langs
         if e.get("year") and gy and e["year"] < gy:
             flags.append(("diff", f"dated {e['year']}, before the work ({gy})"))
@@ -430,10 +457,22 @@ def work_findings(author, w, g, rows):
     for a, eds in sorted(by_other.items()):
         n = (author["other_ol"].get(a) or {}).get("name")
         same = n and credits_ours(author, name=n)
+        erecs = [e for e in rows if e["key"] in eds]
+        audio = any(re.search(r"audio|cd|cassette|mp3", str(e.get("format") or ""), re.I) for e in erecs)
+        trans = all(e["translation"] for e in erecs)
+        if same:
+            role, why = "duplicate", ": the same name as our author, so probably a duplicate author record."
+        elif PLACEHOLDER.match(n or "") or len((n or "").strip(" .")) <= 2:
+            role, why = "placeholder", ": a placeholder, vendor or junk record."
+        elif audio:
+            role, why = "narrator", " on an audiobook: probably the narrator, filed as an author."
+        elif trans:
+            role, why = "translator", " on a translation: probably the translator, filed as an author."
+        else:
+            role, why = "other", ": another person, or a wrong link."
         add("edition_author", a, f"{len(eds)} Open Library edition{'s' if len(eds) > 1 else ''} credit {a}"
-            + (f" (\"{n}\")" if n else "") + (": the same name as our author, so probably a duplicate author record."
-                                              if same else ", another person or a wrong link."),
-            author=a, name=n, editions=eds, duplicate=bool(same))
+            + (f" (\"{n}\")" if n else "") + why,
+            author=a, name=n, editions=eds, duplicate=bool(same), role=role)
     by_isbn = {}
     for e in rows:
         if e["src"] == "openlibrary":

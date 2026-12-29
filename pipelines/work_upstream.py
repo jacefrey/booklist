@@ -49,10 +49,8 @@ import run_flow as R  # noqa: E402
 import upstream_queue as U  # noqa: E402
 import work_xref as WX  # noqa: E402
 
-PLACEHOLDER = re.compile(r"^(n/?a|unknown|anonymous \(publisher\)|various|.*\bstaff)$", re.I)
-# ISBN-13 registration groups that imply a language (only unambiguous ones).
-ISBN_GROUPS = [("97865", "pt"), ("97885", "pt"), ("978972", "pt"), ("978989", "pt"), ("9782", "fr"),
-               ("97884", "es"), ("9783", "de"), ("97888", "it"), ("97890", "nl"), ("97894", "nl"), ("9784", "ja")]
+PLACEHOLDER = WX.PLACEHOLDER
+ISBN_GROUPS = W.ISBN_GROUPS
 OL_LANG = {"pt": "por", "fr": "fre", "es": "spa", "de": "ger", "it": "ita", "nl": "dut", "ja": "jpn", "en": "eng"}
 WD_LANG = {"en": "Q1860", "pt": "Q5146", "fr": "Q150", "es": "Q1321", "de": "Q188"}
 WD_FORM = {"novel": "Q8261", "stories": "Q1279564"}
@@ -113,7 +111,8 @@ def main():
                 done.add(k)
             # placeholder or vendor author records
             junk = [a for a in e["authors"] if a not in author["ol_ids"]
-                    and PLACEHOLDER.match((author["other_ol"].get(a) or {}).get("name") or "")]
+                    and (PLACEHOLDER.match((author["other_ol"].get(a) or {}).get("name") or "")
+                         or len(((author["other_ol"].get(a) or {}).get("name") or "").strip(" .")) <= 2)]
             if junk:
                 ours_too = any(a in author["ol_ids"] for a in e["authors"])
                 names = ", ".join(f"{ol_id(a)} (\"{author['other_ol'][a]['name']}\")" for a in junk)
