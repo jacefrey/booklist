@@ -16,6 +16,7 @@ text and evidence of existing ones; it never touches their status or history.
 `normalize` gives older documents a route, page and history; it is idempotent.
 """
 import argparse
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,8 +54,15 @@ def route(source, kind):
 
 def page(source, kind, subject, data):
     bare = subject.split(":", 1)[1] if subject.startswith(source + ":") else subject
+    if data.get("item"):
+        return f"https://www.wikidata.org/wiki/{data['item']}"
+    if kind == "create_item" and data.get("work"):
+        return f"https://openlibrary.org/works/{data['work']}"
     if source == "openlibrary":
-        return f"https://openlibrary.org/{'works' if bare.endswith('W') else 'authors'}/{bare}"
+        if re.fullmatch(r"\d{13}", bare):
+            return f"https://openlibrary.org/isbn/{bare}"
+        kinds = {"W": "works", "M": "books", "A": "authors"}
+        return f"https://openlibrary.org/{kinds.get(bare[-1:], 'works')}/{bare}"
     if source == "viaf":
         return f"https://viaf.org/viaf/{bare}"
     if source == "wikidata":
