@@ -4,217 +4,304 @@
 # author where a work has the wrong author or none, and settle ISBN
 # conflicts. Proposals and checks only; core gets authors and author links.
 summary: Authors - master to Open Library and check works
-description: >-
-  Builds core.authors from the authors of our works in Open Library, links
-  works to them, records per-work checks in ops.author_checks, duplicate
-  author records in ops.ol_corrections, and author-based proposals in
-  ops.match_proposals.
+description: Builds core.authors from the authors of our works in Open Library, links works to them, records
+  per-work checks in ops.author_checks, duplicate author records in ops.ol_corrections, and author-based
+  proposals in ops.match_proposals.
 value:
   modules:
-    - id: works
-      summary: Every work, with its ISBN proposal if any
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          statement:
-            type: static
-            value: |
-              SELECT META(w).id AS work_id, w.ids.booklist_v2 AS book_id, w.author, w.title,
-                     w.ids.openlibrary AS current_ol, p.status, p.proposed_ol,
-                     ARRAY v.`work` FOR v IN IFMISSINGORNULL(p.votes, []) END AS cand
-              FROM booklist.core.works AS w
-              LEFT JOIN booklist.ops.match_proposals AS p ON KEYS "isbn::" || w.ids.booklist_v2
-
-    - id: fetch
-      summary: Look up the authors of every Open Library work involved
-      value:
-        type: script
-        path: f/booklist/openlibrary_work_authors
-        input_transforms:
-          work_ids:
-            type: javascript
-            expr: 'results.works.flatMap(r => [r.current_ol, r.proposed_ol, ...(r.cand || [])]).filter(Boolean)'
-
-    - id: save_raw
-      summary: Store the Open Library search results in raw.openlibrary_search
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: Object.entries(results.fetch).map(([k, v]) => ({k: "work::" + k, v: v}))})'
-          statement:
-            type: static
-            value: |
-              UPSERT INTO booklist.`raw`.openlibrary_search (KEY k, VALUE v)
-              SELECT d.k, OBJECT_PUT(d.v, "fetched_at", NOW_STR()) AS v FROM $docs AS d
-
-    - id: decide
-      summary: Master authors and check every work against its author
-      value:
-        type: script
-        path: f/booklist/author_master_decide
-        input_transforms:
-          rows:
-            type: javascript
-            expr: 'results.works'
-          ol_works:
-            type: javascript
-            expr: 'results.fetch'
-
-    - id: save_authors
-      summary: Merge authors into core.authors (other IDs on them are kept)
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.authors})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.authors AS a
-              USING (SELECT d.name_key, d.v FROM $docs AS d) AS s
-              ON a.name_key = s.name_key
-              WHEN MATCHED THEN UPDATE SET
-                a.name = s.v.name, a.name_variants = s.v.name_variants,
-                a.ids.openlibrary = s.v.ids.openlibrary,
-                a.ids.openlibrary_duplicates = s.v.ids.openlibrary_duplicates,
-                a.openlibrary_names = s.v.openlibrary_names, a.n_works = s.v.n_works,
-                a.n_works_checked = s.v.n_works_checked, a.agreement = s.v.agreement,
-                a.method = s.v.method
-              WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE s.v)
-
-    - id: link_works
-      summary: Link each work to its author
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({links: results.decide.links})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.works AS w
-              USING (SELECT l.work_id, META(a).id AS author_id
-                     FROM $links AS l JOIN booklist.core.authors AS a ON a.name_key = l.name_key) AS s
-              ON KEY s.work_id
-              WHEN MATCHED THEN UPDATE SET w.author_id = s.author_id
-
-    - id: save_checks
-      summary: Store per-work author checks in ops.author_checks
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.checks})'
-          statement:
-            type: static
-            value: |
-              UPSERT INTO booklist.ops.author_checks (KEY k, VALUE v)
-              SELECT d.k, OBJECT_PUT(d.v, "checked_at", NOW_STR()) AS v FROM $docs AS d
-
-    - id: save_corrections
-      summary: Add duplicate Open Library authors to ops.ol_corrections
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.corrections})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.ops.ol_corrections AS c
-              USING (SELECT d.k, OBJECT_PUT(d.v, "found_at", NOW_STR()) AS v FROM $docs AS d) AS s
-              ON KEY s.k
-              WHEN NOT MATCHED THEN INSERT s.v
-
-    - id: resolve
-      summary: Propose works by author for wrong-author and missing works and ISBN conflicts
-      value:
-        type: script
-        path: f/booklist/author_resolve
-        input_transforms:
-          checks:
-            type: javascript
-            expr: 'results.decide.checks'
-          conflicts:
-            type: javascript
-            expr: 'results.works.filter(r => r.status === "conflict")'
-          authors:
-            type: javascript
-            expr: 'results.decide.authors'
-          ol_works:
-            type: javascript
-            expr: 'results.fetch'
-
-    - id: clear_proposals
-      summary: Remove earlier author proposals that have no decision
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          statement:
-            type: static
-            value: |
-              DELETE FROM booklist.ops.match_proposals AS p
-              WHERE p.method = "author" AND p.decision IS NULL
-
-    - id: save_proposals
-      summary: Store author-based proposals in ops.match_proposals (decisions kept)
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.resolve})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.ops.match_proposals AS p
-              USING (SELECT d.k, OBJECT_PUT(d.v, "proposed_at", NOW_STR()) AS v FROM $docs AS d) AS s
-              ON KEY s.k
-              WHEN MATCHED THEN UPDATE SET
-                p.status = s.v.status, p.proposed_ol = s.v.proposed_ol,
-                p.candidates = s.v.candidates, p.note = s.v.note, p.proposed_at = s.v.proposed_at
-                WHERE p.decision IS NULL
-              WHEN NOT MATCHED THEN INSERT s.v
-
+  - id: works
+    summary: Every work, with its ISBN proposal if any
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        statement:
+          type: static
+          value: |
+            SELECT META(w).id AS work_id, w.ids.booklist_v2 AS book_id, w.author, w.title,
+                   w.ids.openlibrary AS current_ol, p.status, p.proposed_ol,
+                   ARRAY v.`work` FOR v IN IFMISSINGORNULL(p.votes, []) END AS cand
+            FROM booklist.core.works AS w
+            LEFT JOIN booklist.ops.match_proposals AS p ON KEYS "isbn::" || w.ids.booklist_v2
+  - id: fetch_plan
+    summary: 'List the cache keys for: Look up the authors of every Open Library work involved'
+    value:
+      type: script
+      path: f/booklist/openlibrary_work_authors
+      input_transforms:
+        work_ids:
+          type: javascript
+          expr: results.works.flatMap(r => [r.current_ol, r.proposed_ol, ...(r.cand || [])]).filter(Boolean)
+        plan_only:
+          type: static
+          value: true
+  - id: fetch_cached
+    summary: Look those keys up in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: &id001
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({keys: results.fetch_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.openlibrary AS d USE KEYS $keys
+  - id: fetch
+    summary: Look up the authors of every Open Library work involved (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/openlibrary_work_authors
+      input_transforms:
+        work_ids:
+          type: javascript
+          expr: results.works.flatMap(r => [r.current_ol, r.proposed_ol, ...(r.cand || [])]).filter(Boolean)
+        cached:
+          type: javascript
+          expr: results.fetch_cached
+        policy: &id002
+          type: static
+          value: $var:f/booklist/cache_policy
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: fetch_save
+    summary: Store the new answers in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({docs: results.fetch.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: decide
+    summary: Master authors and check every work against its author
+    value:
+      type: script
+      path: f/booklist/author_master_decide
+      input_transforms:
+        rows:
+          type: javascript
+          expr: results.works
+        ol_works:
+          type: javascript
+          expr: results.fetch.works
+  - id: save_authors
+    summary: Merge authors into core.authors (other IDs on them are kept)
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.decide.authors})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.core.authors AS a
+            USING (SELECT d.name_key, d.v FROM $docs AS d) AS s
+            ON a.name_key = s.name_key
+            WHEN MATCHED THEN UPDATE SET
+              a.name = s.v.name, a.name_variants = s.v.name_variants,
+              a.ids.openlibrary = s.v.ids.openlibrary,
+              a.ids.openlibrary_duplicates = s.v.ids.openlibrary_duplicates,
+              a.openlibrary_names = s.v.openlibrary_names, a.n_works = s.v.n_works,
+              a.n_works_checked = s.v.n_works_checked, a.agreement = s.v.agreement,
+              a.method = s.v.method
+            WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE s.v)
+  - id: link_works
+    summary: Link each work to its author
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({links: results.decide.links})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.core.works AS w
+            USING (SELECT l.work_id, META(a).id AS author_id
+                   FROM $links AS l JOIN booklist.core.authors AS a ON a.name_key = l.name_key) AS s
+            ON KEY s.work_id
+            WHEN MATCHED THEN UPDATE SET w.author_id = s.author_id
+  - id: save_checks
+    summary: Store per-work author checks in ops.author_checks
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.decide.checks})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.ops.author_checks (KEY k, VALUE v)
+            SELECT d.k, OBJECT_PUT(d.v, "checked_at", NOW_STR()) AS v FROM $docs AS d
+  - id: save_corrections
+    summary: Add duplicate Open Library authors to ops.ol_corrections
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.decide.corrections})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.ops.ol_corrections AS c
+            USING (SELECT d.k, OBJECT_PUT(d.v, "found_at", NOW_STR()) AS v FROM $docs AS d) AS s
+            ON KEY s.k
+            WHEN NOT MATCHED THEN INSERT s.v
+  - id: resolve_plan
+    summary: 'List the cache keys for: Propose works by author for wrong-author and missing works and
+      ISBN conflicts'
+    value:
+      type: script
+      path: f/booklist/author_resolve
+      input_transforms:
+        checks:
+          type: javascript
+          expr: results.decide.checks
+        conflicts:
+          type: javascript
+          expr: results.works.filter(r => r.status === "conflict")
+        authors:
+          type: javascript
+          expr: results.decide.authors
+        ol_works:
+          type: javascript
+          expr: results.fetch.works
+        plan_only:
+          type: static
+          value: true
+  - id: resolve_cached
+    summary: Look those keys up in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({keys: results.resolve_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.openlibrary AS d USE KEYS $keys
+  - id: resolve
+    summary: Propose works by author for wrong-author and missing works and ISBN conflicts (only what
+      isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/author_resolve
+      input_transforms:
+        checks:
+          type: javascript
+          expr: results.decide.checks
+        conflicts:
+          type: javascript
+          expr: results.works.filter(r => r.status === "conflict")
+        authors:
+          type: javascript
+          expr: results.decide.authors
+        ol_works:
+          type: javascript
+          expr: results.fetch.works
+        cached:
+          type: javascript
+          expr: results.resolve_cached
+        policy: *id002
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: resolve_save
+    summary: Store the new answers in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({docs: results.resolve.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: clear_proposals
+    summary: Remove earlier author proposals that have no decision
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        statement:
+          type: static
+          value: |
+            DELETE FROM booklist.ops.match_proposals AS p
+            WHERE p.method = "author" AND p.decision IS NULL
+  - id: save_proposals
+    summary: Store author-based proposals in ops.match_proposals (decisions kept)
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.resolve.proposals})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.ops.match_proposals AS p
+            USING (SELECT d.k, OBJECT_PUT(d.v, "proposed_at", NOW_STR()) AS v FROM $docs AS d) AS s
+            ON KEY s.k
+            WHEN MATCHED THEN UPDATE SET
+              p.status = s.v.status, p.proposed_ol = s.v.proposed_ol,
+              p.candidates = s.v.candidates, p.note = s.v.note, p.proposed_at = s.v.proposed_at
+              WHERE p.decision IS NULL
+            WHEN NOT MATCHED THEN INSERT s.v
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
-  properties: {}
+  properties:
+    max_age_days:
+      type: integer
+      description: 'Use cached API answers only if younger than this; 0 asks every API again. Default:
+        cache policy.'

@@ -14,7 +14,7 @@ capella:
     region: us-east-2
   bucket: booklist
   scopes:
-    raw: [openlibrary, master_v2, isbndb, openlibrary_search]
+    raw: [openlibrary, master_v2, isbndb]
     core: [works, lists, appearances, aliases, authors]
     ops: [review_queue, match_proposals, ol_corrections, author_checks]
   indexes:
@@ -50,6 +50,21 @@ capella:
   allowed_cidrs:
     - cidr: 0.0.0.0/0
       comment: Windmill Cloud (no fixed outbound addresses)
+
+# API cache: every answer from an outside API is kept in raw.<source> under
+# a key built from the request ("ol:work:OL45804W"), and asked again only
+# when older than these limits (days; not_found_days for 404s). A flow's
+# max_age_days input overrides them for one run. deploy.py stores this as a
+# Windmill variable, which the fetch scripts read.
+cache:
+  variable: f/booklist/cache_policy
+  default: {max_age_days: 30, not_found_days: 30}
+  endpoints:
+    "ol:work": {max_age_days: 30, not_found_days: 30}         # /works/{id}.json
+    "ol:work-search": {max_age_days: 30, not_found_days: 7}   # search.json by work key
+    "ol:isbn-search": {max_age_days: 90, not_found_days: 30}  # search.json by ISBN
+    "ol:search": {max_age_days: 30, not_found_days: 7}        # search.json by title and author key
+    "isbndb:books": {max_age_days: 180, not_found_days: 30}   # ISBNdb /books/{query}
 
 windmill:
   workspace: booklist-windmill

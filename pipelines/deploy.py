@@ -20,6 +20,7 @@ to disk.
 """
 
 import argparse
+import json
 import base64
 import os
 import secrets
@@ -224,14 +225,14 @@ class Windmill:
     def post(self, path, body):
         return self.api.post(self.w + path, body)
 
-    def set_variable(self, path, value, description):
+    def set_variable(self, path, value, description, secret=True):
         if self.exists(f"/variables/exists/{path}"):
             log(f"  variable {path}: updating")
-            self.post(f"/variables/update/{path}", {"value": value})
+            self.post(f"/variables/update/{path}", {"value": value, "description": description})
         else:
-            log(f"  variable {path}: creating (secret)")
+            log(f"  variable {path}: creating{' (secret)' if secret else ''}")
             self.post("/variables/create", {"path": path, "value": value,
-                                            "is_secret": True, "description": description})
+                                            "is_secret": secret, "description": description})
 
 
 def windmill_setup(cfg, wm):
@@ -262,6 +263,14 @@ def windmill_secret_placeholders(cfg, wm):
             log(f"  variable {v['path']}: creating with a placeholder; set its value in Windmill")
             wm.post("/variables/create", {"path": v["path"], "value": "set-me", "is_secret": True,
                                           "description": v["description"]})
+
+
+def windmill_cache_policy(cfg, wm):
+    """The API cache's freshness rules (config.yaml `cache`), as a plain variable."""
+    c = cfg.get("cache")
+    if c:
+        wm.set_variable(c["variable"], json.dumps({k: v for k, v in c.items() if k != "variable"}),
+                        "API cache freshness rules, from config.yaml (set by deploy.py)", secret=False)
 
 
 def windmill_resource(cfg, wm, conn):
@@ -365,6 +374,7 @@ def main():
         wm = Windmill(Api(WINDMILL_API, token, args.dry_run), cfg["windmill"]["workspace"])
         windmill_setup(cfg, wm)
         windmill_secret_placeholders(cfg, wm)
+        windmill_cache_policy(cfg, wm)
 
     conn = None
     if args.only != "windmill":

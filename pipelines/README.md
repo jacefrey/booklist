@@ -19,10 +19,11 @@ so it also works with Windmill's `wmill sync` command.
 | `config.yaml` | Everything to create in Capella and Windmill: cluster, bucket, scopes, collections, indexes, database user, allowed addresses, Windmill folder and resource. No credentials. |
 | `deploy.py` | Applies `config.yaml` and `windmill/` through the Capella and Windmill APIs. Idempotent: safe to re-run. Removes scripts, flows and schedules in the Windmill folder that the repo no longer has (scripts are archived, since deleting needs admin rights). |
 | `windmill/f/booklist/capella_query.py` | Runs one SQL++ statement with named parameters and returns the rows. The only script that touches the database. |
-| `windmill/f/booklist/fetch_openlibrary_works.py` | Fetches a list of Open Library works, one request per `min_interval_s` (default 1). Returns 404s for storing; lists other errors as failed without storing them, and stops early on a 429. |
-| `windmill/f/booklist/openlibrary_fetch_works.flow/` | Fetch a batch, store the responses in `raw.openlibrary`, rebuild their `core.works` documents, queue redirects and 404s in `ops.review_queue`. Each Capella step is one statement for the whole batch. |
+| `windmill/f/booklist/api_cache.py` | The API cache every fetch script uses (see *API cache* below). |
+| `windmill/f/booklist/fetch_openlibrary_works.py` | Fetches a list of Open Library works through the cache, one request per `min_interval_s` (default 1). Caches 200s and 404s; lists other errors as failed without storing them, and stops early on a 429. |
+| `windmill/f/booklist/openlibrary_fetch_works.flow/` | Fetch a batch through the cache (`raw.openlibrary`), rebuild their `core.works` documents, queue redirects and 404s in `ops.review_queue`. Each Capella step is one statement for the whole batch. |
 | `windmill/f/booklist/master_v2_build_core.flow/` | Builds `core.works`, `core.lists`, `core.appearances` and `core.aliases` from the Master v2 rows in `raw.master_v2`, and queues its unconfirmed matches in `ops.review_queue` (keeping any decision already recorded). |
-| `windmill/f/booklist/isbn_resolve.flow/` | For review items without a decision or proposal: searches ISBNdb by title and author (`isbndb_search.py`), looks the matching ISBNs up in Open Library (`openlibrary_works_by_isbn.py`), and proposes the work most of them point to (`isbn_match_decide.py`). Writes `raw.isbndb`, `ops.match_proposals` and `ops.ol_corrections`; changes nothing in core. |
+| `windmill/f/booklist/isbn_resolve.flow/` | For review items without a decision or proposal: searches ISBNdb by title and author (`isbndb_search.py`), looks the matching ISBNs up in Open Library (`openlibrary_works_by_isbn.py`), and proposes the work most of them point to (`isbn_match_decide.py`). Caches answers in `raw.isbndb` and `raw.openlibrary`; writes `ops.match_proposals` and `ops.ol_corrections`; changes nothing in core. |
 | `windmill/f/booklist/author_master.flow/` | Gives each of our authors the Open Library author ID most of their works carry (`openlibrary_work_authors.py`, `author_master_decide.py`), stores `core.authors` and links works to them, checks every work against its author (`ops.author_checks`), records duplicate Open Library authors (`ops.ol_corrections`), and proposes works by author where a work has the wrong author or none, or ISBNs conflict (`author_resolve.py`; `ops.match_proposals`, method `author`). |
 | `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps are sent to Windmill as jobs (large lists in batches). For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
 | `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
@@ -120,3 +121,34 @@ HTTP Data API is a paid add-on.
 The full `author_master` pass cost about 50 executions this way, against
 about 300 inside Windmill. Ongoing, scheduled work (refreshing a batch of
 works a month, new award announcements) runs in Windmill itself.
+
+## API cache (2026-12-29)
+
+Every answer from an outside API is kept in Capella, so the same call isn't
+made twice while its answer is fresh. One collection per source in the `raw`
+scope (`raw.openlibrary`, `raw.isbndb`), one document per request, keyed by
+the request:
+
+| Key | Request |
+|---|---|
+| `ol:work:<work id>` | Open Library `/works/{id}.json` |
+| `ol:work-search:<work id>` | Open Library search by work key (100 works per request, stored one per work) |
+| `ol:isbn-search:<isbn13>` | Open Library search by ISBN (80 per request, stored one per ISBN) |
+| `ol:search:<query>` | Open Library search by title and author key |
+| `isbndb:books:<query>` | ISBNdb `/books/{query}`; each book cut to the fields we use |
+
+Queries in keys are lowercased with accents and punctuation removed. Each
+document holds `source`, `endpoint`, `ident`, `url`, `params`, `status`,
+`fetched_at` and `body` (the answer). Not-found answers are cached too.
+Other failures aren't, so they are asked again next run. Batch answers are
+split per item, so a later run needing any of those items finds them.
+
+Each fetch step in a flow runs as four steps: the fetch script with
+`plan_only` lists the keys it needs; a `capella_query` looks them up; the
+script fetches only what is missing or stale; a `capella_query` stores the
+new answers. Freshness rules per endpoint are in `config.yaml` (`cache`).
+deploy.py stores them as the `f/booklist/cache_policy` variable. A flow's
+`max_age_days` input overrides them for one run (`0` asks every API again).
+
+The 205 ISBNdb searches made before the cache are kept with `partial` set:
+they hold only the editions that matched the work.

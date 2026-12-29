@@ -3,114 +3,141 @@
 # handles the whole batch in one statement, so the cost in Windmill
 # executions grows with fetch time, not with the number of steps.
 summary: Open Library - fetch works
-description: >-
-  Fetches works from Open Library, stores the responses in
-  raw.openlibrary, rebuilds their core.works documents with SQL++, and puts
-  redirects and 404s in ops.review_queue.
+description: Fetches works from Open Library, stores the responses in raw.openlibrary, rebuilds their
+  core.works documents with SQL++, and puts redirects and 404s in ops.review_queue.
 value:
   modules:
-    - id: fetch
-      summary: Fetch the work from Open Library
-      value:
-        type: script
-        path: f/booklist/fetch_openlibrary_works
-        input_transforms:
-          work_ids:
-            type: javascript
-            expr: flow_input.work_ids
-          min_interval_s:
-            type: javascript
-            expr: flow_input.min_interval_s
-
-    - id: save_raw
-      summary: Store the response as-is in raw.openlibrary
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.fetch.fetched})'
-          statement:
-            type: static
-            value: |
-              UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
-              SELECT d.work_id AS k,
-                     {"source": "openlibrary",
-                      "url": d.url,
-                      "status": d.status,
-                      "fetched_at": NOW_STR(),
-                      "body": d.body} AS v
-              FROM $docs AS d
-
-    - id: build_core
-      summary: Rebuild the core.works document from raw
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({work_ids: results.fetch.work_ids})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.core.works AS w
-              USING (
-                SELECT META(r).id AS ol_id,
-                       {"title": r.body.title,
-                        "first_publish_date": r.body.first_publish_date,
-                        "authors": ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END,
-                        "subjects": r.body.subjects} AS ol,
-                       r.fetched_at AS checked_at
-                FROM booklist.`raw`.openlibrary AS r USE KEYS $work_ids
-                WHERE r.status = 200 AND r.body.type.`key` = "/type/work"
-              ) AS src
-              ON w.ids.openlibrary = src.ol_id
-              -- Open Library data goes under "openlibrary"; the display
-              -- title and author belong to the seed lists and stay as they are.
-              WHEN MATCHED THEN UPDATE SET
-                w.openlibrary = src.ol,
-                w.checked_at = src.checked_at
-              WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
-                "type": "work",
-                "title": src.ol.title,
-                "ids": {"openlibrary": src.ol_id},
-                "openlibrary": src.ol,
-                "checked_at": src.checked_at
-              })
-
-    - id: queue_problems
-      summary: Queue merged or missing works for review
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({work_ids: results.fetch.work_ids})'
-          statement:
-            type: static
-            value: |
-              UPSERT INTO booklist.ops.review_queue (KEY k, VALUE v)
-              SELECT "openlibrary::" || META(r).id AS k,
-                     {"source": "openlibrary",
-                      "ol_id": META(r).id,
-                      "reason": CASE WHEN r.status = 404 THEN "not found"
-                                     ELSE "redirected to " || r.body.location END,
-                      "queued_at": NOW_STR()} AS v
-              FROM booklist.`raw`.openlibrary AS r USE KEYS $work_ids
-              WHERE r.status = 404 OR r.body.type.`key` = "/type/redirect"
-
+  - id: fetch_plan
+    summary: 'List the cache keys for: Fetch the work from Open Library'
+    value:
+      type: script
+      path: f/booklist/fetch_openlibrary_works
+      input_transforms:
+        work_ids:
+          type: javascript
+          expr: flow_input.work_ids
+        min_interval_s:
+          type: javascript
+          expr: flow_input.min_interval_s
+        plan_only:
+          type: static
+          value: true
+  - id: fetch_cached
+    summary: Look those keys up in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: &id001
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({keys: results.fetch_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at
+            FROM booklist.`raw`.openlibrary AS d USE KEYS $keys
+  - id: fetch
+    summary: Fetch the work from Open Library (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/fetch_openlibrary_works
+      input_transforms:
+        work_ids:
+          type: javascript
+          expr: flow_input.work_ids
+        min_interval_s:
+          type: javascript
+          expr: flow_input.min_interval_s
+        cached:
+          type: javascript
+          expr: results.fetch_cached
+        policy:
+          type: static
+          value: $var:f/booklist/cache_policy
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: fetch_save
+    summary: Store the new answers in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({docs: results.fetch.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: build_core
+    summary: Rebuild the core.works document from raw
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({work_ids: results.fetch.work_ids})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.core.works AS w
+            USING (
+              SELECT r.ident AS ol_id,
+                     {"title": r.body.title,
+                      "first_publish_date": r.body.first_publish_date,
+                      "authors": ARRAY a.author.`key` FOR a IN IFMISSINGORNULL(r.body.authors, []) END,
+                      "subjects": r.body.subjects} AS ol,
+                     r.fetched_at AS checked_at
+              FROM booklist.`raw`.openlibrary AS r USE KEYS ARRAY "ol:work:" || x FOR x IN $work_ids END
+              WHERE r.status = 200 AND r.body.type.`key` = "/type/work"
+            ) AS src
+            ON w.ids.openlibrary = src.ol_id
+            -- Open Library data goes under "openlibrary"; the display
+            -- title and author belong to the seed lists and stay as they are.
+            WHEN MATCHED THEN UPDATE SET
+              w.openlibrary = src.ol,
+              w.checked_at = src.checked_at
+            WHEN NOT MATCHED THEN INSERT (KEY UUID(), VALUE {
+              "type": "work",
+              "title": src.ol.title,
+              "ids": {"openlibrary": src.ol_id},
+              "openlibrary": src.ol,
+              "checked_at": src.checked_at
+            })
+  - id: queue_problems
+    summary: Queue merged or missing works for review
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({work_ids: results.fetch.work_ids})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.ops.review_queue (KEY k, VALUE v)
+            SELECT "openlibrary::" || r.ident AS k,
+                   {"source": "openlibrary",
+                    "ol_id": r.ident,
+                    "reason": CASE WHEN r.status = 404 THEN "not found"
+                                   ELSE "redirected to " || r.body.location END,
+                    "queued_at": NOW_STR()} AS v
+            FROM booklist.`raw`.openlibrary AS r USE KEYS ARRAY "ol:work:" || x FOR x IN $work_ids END
+            WHERE r.status = 404 OR r.body.type.`key` = "/type/redirect"
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
@@ -125,5 +152,9 @@ schema:
       type: number
       description: Seconds between Open Library requests
       default: 1
+    max_age_days:
+      type: integer
+      description: 'Use cached API answers only if younger than this; 0 asks every API again. Default:
+        cache policy.'
   required:
-    - work_ids
+  - work_ids

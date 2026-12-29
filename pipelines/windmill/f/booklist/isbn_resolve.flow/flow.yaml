@@ -3,135 +3,213 @@
 # work most of them point to. Also collects problems in Open Library worth
 # proposing as corrections. Proposes only; nothing in core changes.
 summary: ISBN - resolve review items
-description: >-
-  For review items with no decision and no proposal yet: ISBNdb search,
-  Open Library lookup by ISBN, then match proposals in ops.match_proposals
-  and proposed Open Library corrections in ops.ol_corrections. Existing
-  proposals and corrections are kept as they are.
+description: 'For review items with no decision and no proposal yet: ISBNdb search, Open Library lookup
+  by ISBN, then match proposals in ops.match_proposals and proposed Open Library corrections in ops.ol_corrections.
+  Existing proposals and corrections are kept as they are.'
 value:
   modules:
-    - id: due
-      summary: Review items with no decision and no proposal
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({batch_size: flow_input.batch_size})'
-          statement:
-            type: static
-            value: |
-              SELECT q.book_id, w.title, w.author,
-                     w.ids.openlibrary AS current_ol, META(w).id AS work_id
-              FROM booklist.ops.review_queue AS q
-              JOIN booklist.core.works AS w ON KEYS q.work_id
-              WHERE q.source = "master_v2" AND q.decision IS NULL
-                AND NOT EXISTS (SELECT RAW 1 FROM booklist.ops.match_proposals AS p
-                                USE KEYS "isbn::" || q.book_id)
-              ORDER BY q.n_sources DESC
-              LIMIT $batch_size
-
-    - id: search
-      summary: Search ISBNdb by title and author
-      value:
-        type: script
-        path: f/booklist/isbndb_search
-        input_transforms:
-          isbndb_key:
-            type: static
-            value: $var:f/booklist/isbndb_key
-          items:
-            type: javascript
-            expr: results.due
-
-    - id: ol
-      summary: Look the ISBNs up in Open Library
-      value:
-        type: script
-        path: f/booklist/openlibrary_works_by_isbn
-        input_transforms:
-          searches:
-            type: javascript
-            expr: results.search
-
-    - id: decide
-      summary: Propose a work for each item and collect Open Library problems
-      value:
-        type: script
-        path: f/booklist/isbn_match_decide
-        input_transforms:
-          searches:
-            type: javascript
-            expr: results.search
-          isbn_works:
-            type: javascript
-            expr: results.ol
-
-    - id: save_searches
-      summary: Store the ISBNdb results in raw.isbndb
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.searches})'
-          statement:
-            type: static
-            value: |
-              UPSERT INTO booklist.`raw`.isbndb (KEY k, VALUE v)
-              SELECT d.k, OBJECT_PUT(d.v, "fetched_at", NOW_STR()) AS v
-              FROM $docs AS d
-
-    - id: save_proposals
-      summary: Add new proposals to ops.match_proposals
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.proposals})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.ops.match_proposals AS p
-              USING (SELECT d.k, OBJECT_PUT(d.v, "proposed_at", NOW_STR()) AS v
-                     FROM $docs AS d) AS s
-              ON KEY s.k
-              WHEN NOT MATCHED THEN INSERT s.v
-
-    - id: save_corrections
-      summary: Add new proposed corrections to ops.ol_corrections
-      value:
-        type: script
-        path: f/booklist/capella_query
-        input_transforms:
-          capella:
-            type: static
-            value: $res:f/booklist/capella
-          params:
-            type: javascript
-            expr: '({docs: results.decide.corrections})'
-          statement:
-            type: static
-            value: |
-              MERGE INTO booklist.ops.ol_corrections AS c
-              USING (SELECT d.k, OBJECT_PUT(d.v, "found_at", NOW_STR()) AS v
-                     FROM $docs AS d) AS s
-              ON KEY s.k
-              WHEN NOT MATCHED THEN INSERT s.v
-
+  - id: due
+    summary: Review items with no decision and no proposal
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({batch_size: flow_input.batch_size})'
+        statement:
+          type: static
+          value: |
+            SELECT q.book_id, w.title, w.author,
+                   w.ids.openlibrary AS current_ol, META(w).id AS work_id
+            FROM booklist.ops.review_queue AS q
+            JOIN booklist.core.works AS w ON KEYS q.work_id
+            WHERE q.source = "master_v2" AND q.decision IS NULL
+              AND NOT EXISTS (SELECT RAW 1 FROM booklist.ops.match_proposals AS p
+                              USE KEYS "isbn::" || q.book_id)
+            ORDER BY q.n_sources DESC
+            LIMIT $batch_size
+  - id: search_plan
+    summary: 'List the cache keys for: Search ISBNdb by title and author'
+    value:
+      type: script
+      path: f/booklist/isbndb_search
+      input_transforms:
+        isbndb_key:
+          type: static
+          value: $var:f/booklist/isbndb_key
+        items:
+          type: javascript
+          expr: results.due
+        plan_only:
+          type: static
+          value: true
+  - id: search_cached
+    summary: Look those keys up in raw.isbndb
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: &id001
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({keys: results.search_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.isbndb AS d USE KEYS $keys
+  - id: search
+    summary: Search ISBNdb by title and author (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/isbndb_search
+      input_transforms:
+        isbndb_key:
+          type: static
+          value: $var:f/booklist/isbndb_key
+        items:
+          type: javascript
+          expr: results.due
+        cached:
+          type: javascript
+          expr: results.search_cached
+        policy: &id002
+          type: static
+          value: $var:f/booklist/cache_policy
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: search_save
+    summary: Store the new answers in raw.isbndb
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({docs: results.search.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.isbndb (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: ol_plan
+    summary: 'List the cache keys for: Look the ISBNs up in Open Library'
+    value:
+      type: script
+      path: f/booklist/openlibrary_works_by_isbn
+      input_transforms:
+        searches:
+          type: javascript
+          expr: results.search.searches
+        plan_only:
+          type: static
+          value: true
+  - id: ol_cached
+    summary: Look those keys up in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({keys: results.ol_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.openlibrary AS d USE KEYS $keys
+  - id: ol
+    summary: Look the ISBNs up in Open Library (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/openlibrary_works_by_isbn
+      input_transforms:
+        searches:
+          type: javascript
+          expr: results.search.searches
+        cached:
+          type: javascript
+          expr: results.ol_cached
+        policy: *id002
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: ol_save
+    summary: Store the new answers in raw.openlibrary
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id001
+        params:
+          type: javascript
+          expr: '({docs: results.ol.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.openlibrary (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: decide
+    summary: Propose a work for each item and collect Open Library problems
+    value:
+      type: script
+      path: f/booklist/isbn_match_decide
+      input_transforms:
+        searches:
+          type: javascript
+          expr: results.search.searches
+        isbn_works:
+          type: javascript
+          expr: results.ol.works
+  - id: save_proposals
+    summary: Add new proposals to ops.match_proposals
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.decide.proposals})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.ops.match_proposals AS p
+            USING (SELECT d.k, OBJECT_PUT(d.v, "proposed_at", NOW_STR()) AS v
+                   FROM $docs AS d) AS s
+            ON KEY s.k
+            WHEN NOT MATCHED THEN INSERT s.v
+  - id: save_corrections
+    summary: Add new proposed corrections to ops.ol_corrections
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella:
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: '({docs: results.decide.corrections})'
+        statement:
+          type: static
+          value: |
+            MERGE INTO booklist.ops.ol_corrections AS c
+            USING (SELECT d.k, OBJECT_PUT(d.v, "found_at", NOW_STR()) AS v
+                   FROM $docs AS d) AS s
+            ON KEY s.k
+            WHEN NOT MATCHED THEN INSERT s.v
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
@@ -140,3 +218,7 @@ schema:
       type: integer
       description: How many review items to try in this run
       default: 25
+    max_age_days:
+      type: integer
+      description: 'Use cached API answers only if younger than this; 0 asks every API again. Default:
+        cache policy.'

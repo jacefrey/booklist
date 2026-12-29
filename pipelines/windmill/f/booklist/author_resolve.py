@@ -1,7 +1,8 @@
 # Use each author's Open Library ID to propose works: search the author's
 # works by title where the current work has the wrong author or there is
 # none, and settle ISBN conflicts by keeping the candidates by the right
-# author (the one with most editions wins). Proposals only.
+# author (the one with most editions wins). Proposals only. The searches
+# go through the API cache (endpoint ol:search, collection raw.openlibrary).
 import re
 import time
 import unicodedata
@@ -9,10 +10,14 @@ from difflib import SequenceMatcher
 
 import requests
 
+from f.booklist.api_cache import Cache, norm_query
+
 USER_AGENT = (
     "booklist/0.1 (open-source reading-list builder; "
     "https://openlibrary.org/developers/api)"
 )
+URL = "https://openlibrary.org/search.json"
+ENDPOINT = "ol:search"
 NEEDS_SEARCH = ("author_mismatch", "no_ol_work", "ol_work_not_found")
 
 
@@ -56,7 +61,19 @@ def proposal(c, status, proposed, candidates, note):
         "note": note, "decision": None}}
 
 
-def main(checks: list, conflicts: list, authors: list, ol_works: dict, min_interval_s: float = 1.0) -> list:
+def searches(checks):
+    for c in (x["v"] for x in checks):
+        if c["status"] in NEEDS_SEARCH and c.get("author_ol") and c.get("book_id"):
+            q = f"{c['title']} author_key:{c['author_ol']}"
+            yield c, q, norm_query(q)
+
+
+def main(checks: list, conflicts: list, authors: list, ol_works: dict, cached: list = None,
+         policy: str = None, plan_only: bool = False, max_age_days: int = None,
+         min_interval_s: float = 1.0):
+    cache = Cache(ENDPOINT, cached, policy, max_age_days)
+    if plan_only:
+        return sorted({cache.key(k) for _, _, k in searches(checks)})
     out = []
     keys = {a["v"]["name_key"]: a["v"]["ids"] for a in authors}
 
@@ -64,27 +81,26 @@ def main(checks: list, conflicts: list, authors: list, ol_works: dict, min_inter
     s = requests.Session()
     s.headers["User-Agent"] = USER_AGENT
     last = 0.0
-    for c in (x["v"] for x in checks):
-        if c["status"] not in NEEDS_SEARCH or not c.get("author_ol") or not c.get("book_id"):
-            continue
-        wait = last + min_interval_s - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        last = time.monotonic()
-        docs = []
-        for attempt in range(3):
-            try:
-                r = s.get("https://openlibrary.org/search.json", timeout=60, params={
-                    "q": f"{c['title']} author_key:{c['author_ol']}",
-                    "fields": "key,title,edition_count", "limit": 5})
-                if r.status_code == 200:
-                    docs = r.json().get("docs", [])
-                    break
-            except requests.RequestException:
-                pass
-            time.sleep(5 * (attempt + 1))
-        cands = [{"work": d["key"].split("/")[-1], "ol_title": d.get("title"),
-                  "edition_count": d.get("edition_count")} for d in docs]
+    for c, q, key in searches(checks):
+        d = cache.get(key)
+        if d is None:
+            wait = last + min_interval_s - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            last = time.monotonic()
+            params = {"q": q, "fields": "key,title,edition_count", "limit": 5}
+            for attempt in range(3):
+                try:
+                    r = s.get(URL, timeout=60, params=params)
+                    if r.status_code == 200:
+                        d = cache.put(key, 200, {"docs": r.json().get("docs", [])}, url=URL, params=params)
+                        break
+                except requests.RequestException:
+                    pass
+                time.sleep(5 * (attempt + 1))
+        docs = (d or {}).get("body", {}).get("docs", []) if d else []
+        cands = [{"work": x["key"].split("/")[-1], "ol_title": x.get("title"),
+                  "edition_count": x.get("edition_count")} for x in docs]
         good = [x for x in cands if title_ok(c["title"], x["ol_title"])]
         best = max(good, key=lambda x: x["edition_count"] or 0)["work"] if good else None
         if c["status"] == "author_mismatch":
@@ -110,4 +126,4 @@ def main(checks: list, conflicts: list, authors: list, ol_works: dict, min_inter
                   "resolved" if best else "no_match")
         out.append(proposal({**c, "author_ol": ids.get("openlibrary")}, status, best, cands,
                             "ISBN conflict settled by author" if best else "no ISBN candidate is by this author"))
-    return out
+    return {"proposals": out, "cache": cache.new, "stats": cache.stats()}

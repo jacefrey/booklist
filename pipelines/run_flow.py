@@ -10,8 +10,9 @@ Node, as Windmill does.
     python pipelines/run_flow.py f/booklist/author_master [--args '{"x": 1}']
 
 Needs WINDMILL_TOKEN (or the session's network secret) for the database
-steps. A `$var:` input is replaced by a placeholder, for keys that this
-session's network proxy adds itself (ISBNdb).
+steps. A `$var:` input is read from Windmill, except secret variables
+(config.yaml `secret_variables`), which get a placeholder: this session's
+network proxy adds those keys itself (ISBNdb).
 """
 
 import argparse
@@ -34,6 +35,9 @@ CAPELLA_QUERY = "f/booklist/capella_query"
 SPLIT = ("docs", "links")
 BATCH = 1000
 
+SECRETS = {v["path"] for v in CFG["windmill"].get("secret_variables", [])}
+sys.path.insert(0, str(ROOT))  # scripts import each other as f.booklist.<name>
+
 session = requests.Session()
 session.headers["Authorization"] = f"Bearer {os.environ.get('WINDMILL_TOKEN') or 'set-by-proxy'}"
 
@@ -53,11 +57,18 @@ def inputs(transforms, ctx, remote):
         if t["type"] == "static":
             v = t.get("value")
             if isinstance(v, str) and v.startswith("$var:") and not remote:
-                v = "proxy-injected"
+                path = v[len("$var:"):]
+                v = "proxy-injected" if path in SECRETS else variable(path)
             args[name] = v
         else:
             args[name] = js(t["expr"], ctx)
     return args
+
+
+def variable(path):
+    r = session.get(f"{WM}/variables/get_value/{path}", timeout=60)
+    r.raise_for_status()
+    return r.json()
 
 
 def capella(args):
@@ -110,7 +121,8 @@ def run(path, flow_input):
             raise SystemExit(f"step {m['id']}: type {v['type']} isn't supported here")
         results[m["id"]] = out
         size = len(out) if isinstance(out, (list, dict)) else ""
-        print(f"  {path} / {m['id']}: {where}, {time.time() - t0:.0f}s, {size}", flush=True)
+        stats = f" cache {out['stats']}" if isinstance(out, dict) and "stats" in out else ""
+        print(f"  {path} / {m['id']}: {where}, {time.time() - t0:.0f}s, {size}{stats}", flush=True)
     return results[flow["value"]["modules"][-1]["id"]]
 
 
