@@ -5,6 +5,14 @@
     python pipelines/work_decide.py year --work WORK_ID --value 1865 \
         --evidence wikidata:Q92640 --reason "Wikidata Q92640 ... gives 1865"
 
+    python pipelines/work_decide.py relink --work WORK_ID --to OL19549764W \
+        --evidence isbndb:9781435122963 --reason "..."
+
+The relink command records a work_relink decision: the hub's Open Library
+work ID changes from its current one to --to. The apply_decisions flow's
+relink_works step writes it to core.works (keeping the old ID in
+ids.openlibrary_was); the command runs that step, then refreshes the work.
+
 The year command records an owner's first-publication-year decision for one
 work (kind work_year, key work_year:<work_id>), with the evidence it rests
 on, and refreshes the work's computed satellites. Use it where the rules in
@@ -27,6 +35,8 @@ Rules
 """
 import argparse
 import sys
+
+import yaml
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -61,7 +71,43 @@ def record_year(work_id, value, evidence, reason, dry=False):
     return doc
 
 
+def record_relink(work_id, to, evidence, reason, dry=False):
+    w = q("SELECT META(w).id AS id, w.title, w.author_id, w.ids FROM booklist.core.works AS w USE KEYS $k",
+          {"k": [work_id]})
+    if not w:
+        raise SystemExit(f"no work {work_id}")
+    w = w[0]
+    frm = (w.get("ids") or {}).get("openlibrary")
+    if frm == to:
+        raise SystemExit(f"{w['title']} is already linked to {to}")
+    doc = {"k": f"work_relink:{work_id}", "v": {
+        "type": "decision", "kind": "work_relink", "entity": "work", "work_id": work_id, "author_id": w["author_id"],
+        "data": {"scheme": "openlibrary", "from": frm, "to": to, "work_id": work_id, "evidence": evidence},
+        "rule": "work_decide.relink", "reason": reason, "status": "accepted", "decided_by": "owner",
+        "decided_at": AX.now(), "finding": f"{w['title']}: linked to Open Library {frm}, a different book"}}
+    print(f"{w['title']}: Open Library {frm} -> {to} ({reason})")
+    if not dry:
+        q("UPSERT INTO booklist.ops.decisions (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": [doc]})
+        flow = yaml.safe_load((HERE / "windmill/f/booklist/apply_decisions.flow/flow.yaml").read_text())
+        step = next(m for m in flow["value"]["modules"] if m["id"] == "relink_works")
+        q(step["value"]["input_transforms"]["statement"]["value"])  # the flow's own statement, run here
+    return doc
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "relink":
+        ap = argparse.ArgumentParser(prog="work_decide.py relink", description="Relink a work to an Open Library work.")
+        ap.add_argument("--work", required=True)
+        ap.add_argument("--to", required=True, help="Open Library work ID, e.g. OL19549764W")
+        ap.add_argument("--evidence", required=True, action="append")
+        ap.add_argument("--reason", required=True)
+        ap.add_argument("--dry-run", action="store_true")
+        args = ap.parse_args(sys.argv[2:])
+        R.DB["host"] = R.data_api_host()
+        record_relink(args.work, args.to, args.evidence, args.reason, args.dry_run)
+        if not args.dry_run:
+            print("refreshed:", bv_works.refresh(work_ids={args.work}, quiet=True))
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "year":
         ap = argparse.ArgumentParser(prog="work_decide.py year", description="Record a first-publication year.")
         ap.add_argument("--work", required=True, action="append", help="work ID (repeat for several)")

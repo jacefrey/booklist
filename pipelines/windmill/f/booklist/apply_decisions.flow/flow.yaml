@@ -5,7 +5,8 @@
 # source IDs as found, so BnF IDs there may end in a check character.
 summary: Decisions - apply to core
 description: >-
-  Relinks authors' identifiers, marks other identities (pen names) and adds
+  Relinks authors' identifiers and works' Open Library IDs (a hub's business
+  key, so a rebuild from master_v2 never undoes it), marks other identities (pen names) and adds
   missing identifiers, from accepted decisions. Decisions about works (year,
   form, form terms) are not written to the hub: bv_works.py turns them into
   the works' computed satellites and mart.works_current.
@@ -38,6 +39,30 @@ value:
                   ARRAY x FOR x IN IFMISSINGORNULL(a.ids.openlibrary_duplicates, []) WHEN x != s.ol_to END, s.ol_from)),
                 a.decisions = ARRAY_DISTINCT(ARRAY_APPEND(IFMISSINGORNULL(a.decisions, []), s.dk))
 
+    - id: relink_works
+      summary: Point works at the Open Library work a decision names (the hub's Open Library ID)
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.works AS w
+              USING (
+                SELECT d.work_id, META(d).id AS dk, d.data.`to` AS ol_to, d.data.`from` AS ol_from
+                FROM booklist.ops.decisions AS d
+                WHERE d.kind = "work_relink" AND d.status = "accepted" AND d.work_id IS VALUED
+              ) AS s
+              ON KEY s.work_id
+              WHEN MATCHED THEN UPDATE SET
+                w.ids.openlibrary = s.ol_to,
+                w.ids.openlibrary_was = ARRAY_DISTINCT(ARRAY_APPEND(
+                  ARRAY x FOR x IN IFMISSINGORNULL(w.ids.openlibrary_was, []) WHEN x != s.ol_to END, s.ol_from)),
+                w.decisions = ARRAY_DISTINCT(ARRAY_APPEND(IFMISSINGORNULL(w.decisions, []), s.dk))
     - id: unlink
       summary: Mark the identifiers a relink replaces as duplicates of the main one
       value:

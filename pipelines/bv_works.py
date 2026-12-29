@@ -107,7 +107,13 @@ def hubs(all_=False, author=None, work_ids=None):
     if work_ids is None:
         aid = WX.our_author(author)["id"]
         return q(f"SELECT {fields} FROM booklist.core.works AS w WHERE w.author_id = $a", {"a": aid})
-    return q(f"SELECT {fields} FROM booklist.core.works AS w USE KEYS $k", {"k": sorted(work_ids)})
+    # all works of these works' authors: an author's life dates count only when one of their works
+    # corroborates the author's Wikidata link, so a partial refresh must see the same works a full run does
+    picked = q(f"SELECT {fields} FROM booklist.core.works AS w USE KEYS $k", {"k": sorted(work_ids)})
+    aids = sorted({w["author_id"] for w in picked if w.get("author_id")})
+    rest = q(f"SELECT {fields} FROM booklist.core.works AS w WHERE w.author_id IN $a AND w.type = 'work'",
+             {"a": aids}) if aids else []
+    return list({w["id"]: w for w in picked + rest}.values())
 
 
 def active(d, t):
