@@ -32,6 +32,9 @@ ROUTES = {
     ("openlibrary", "merge_authors"): "openlibrary_merge_request",   # librarians merge; anyone can request
     ("viaf", "wrong_death_date"): "report_to_member_library",        # VIAF isn't editable
     ("worldcat_entity", "duplicate"): "report_to_oclc",
+    ("openlibrary", "merge_editions"): "openlibrary_merge_request",
+    ("openlibrary", None): "openlibrary_edit",
+    ("wikidata", "create_item"): "wikidata_create",
     ("wikidata", None): "wikidata_edit",
 }
 

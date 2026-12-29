@@ -361,3 +361,12 @@ editions credit junk author records ("n/a", "BookSource Staff"). Nothing is
 decided or queued for the sources yet. Google Books is not used: its
 anonymous quota was exhausted.
 
+`work_upstream.py --author NAME [--dry-run]` turns work and edition findings
+into proposed corrections and additions in `ops.upstream`, by the rules in
+its docstring: Open Library edition dates, placeholder or vendor author
+records, missing languages and duplicate edition records; Wikidata links to
+redirected Open Library works, edition IDs on work items, and new items for
+works Wikidata lacks (with QuickStatements lines). For Danticat: 16 queued
+(15 corrections, 1 new Wikidata item); a form disagreement and an ISBN that
+two sources give to different books stay for review.
+
