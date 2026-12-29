@@ -297,6 +297,14 @@ value:
               p.candidates = s.v.candidates, p.note = s.v.note, p.proposed_at = s.v.proposed_at
               WHERE p.decision IS NULL
             WHEN NOT MATCHED THEN INSERT s.v
+
+  - id: apply_decisions
+    summary: Apply accepted decisions (ops.decisions) so a rebuild never undoes them
+    value:
+      type: flow
+      path: f/booklist/apply_decisions
+      input_transforms: {}
+
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object

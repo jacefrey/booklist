@@ -45,7 +45,7 @@ def main():
         if r["status"] != "proposed":
             continue
         notes = (golden.get(r["author_id"]) or {}).get("findings", [])
-        blocking = [n for n in notes if kind(n) in BLOCKING]
+        blocking = [n for n in notes if kind(n["text"] if isinstance(n, dict) else n) in BLOCKING]
         if r["name"] in args.author or (args.clean and not blocking):
             picked.append(r)
         elif args.clean:

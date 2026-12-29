@@ -252,8 +252,44 @@ link, source error, name).
 `reference_confirm.py --set authors-most-works --clean` confirms every
 proposed author with no findings on our links, sources or names (pen-name
 identities allowed); `--author NAME` confirms named ones; `--dry-run`
-lists them first. On 2026-12-29 the 35 clean authors were confirmed; the
-other 33 stay proposed until their findings are resolved.
+lists them first. On 2026-12-29 the 35 clean authors were confirmed first,
+then 32 more once decisions had resolved their findings (below): 67 of 68
+are confirmed. Joyce Carol Oates stays proposed: two of our ISNI links may be
+pen names or ISNI duplicates, and no rule settles that.
+
+### Decisions (2026-12-29)
+
+```sh
+python pipelines/author_decide.py --set authors-most-works --dry-run
+python pipelines/author_decide.py --set authors-most-works
+python pipelines/run_flow.py f/booklist/apply_decisions
+```
+
+Each finding now has a stable key (`<check>:<author_id>:<subject>`).
+`author_decide.py` settles open findings by the rules in its docstring and
+writes one `ops.decisions` document per finding (keyed by the finding's key,
+with reason, rule and evidence), plus proposed corrections for the sources in
+`ops.upstream`. Findings no rule settles stay open. `author_xref.py` shows a
+finding with an accepted decision under "Resolved by decisions" instead of
+counting it.
+
+The `apply_decisions` flow applies decisions to core: Open Library relinks on
+`core.authors` (the old ID kept in `ids.openlibrary_duplicates`), replaced
+crosswalk rows marked `duplicate`, new rows for relinks and additions, pen-name
+rows marked `other_identity`, and corrected `core.works.first_pub_year` (with
+`first_pub_year_from` naming the decision). `master_v2_build_core`,
+`author_master` and `author_crosswalk` run it as their last step, so a rebuild
+keeps the decisions.
+
+First run, on the 68 authors: 58 decisions (17 relinks, 14 other identities,
+18 work years from Wikidata, 9 accepted source issues) and 26 upstream
+proposals (18 Open Library first-publication dates, 6 Open Library author
+duplicates, 1 VIAF death date, 1 WorldCat duplicate). Nothing has been sent.
+
+BnF is now a vault source: data.bnf.fr gives the name, years, a biography,
+the VIAF cluster and see-also links to other identities. Its see-also links
+settled the Stephen King tie (the second BnF record is Richard Bachman) and
+Julian Barnes's.
 
 Rules this set added:
 - **Other identities.** Libraries keep separate records for pen names and

@@ -418,6 +418,14 @@ value:
           value: |
             UPSERT INTO booklist.core.author_ids (KEY k, VALUE v)
             SELECT d.k, OBJECT_PUT(d.v, "built_at", NOW_STR()) AS v FROM $docs AS d
+
+  - id: apply_decisions
+    summary: Apply accepted decisions (ops.decisions) so a rebuild never undoes them
+    value:
+      type: flow
+      path: f/booklist/apply_decisions
+      input_transforms: {}
+
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object

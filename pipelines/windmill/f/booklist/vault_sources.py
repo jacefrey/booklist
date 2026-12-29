@@ -46,7 +46,28 @@ def ident(scheme, value):
     return f"{scheme}:{v}" if v else None
 
 
+BNF_ALPHABET = "0123456789bcdfghjkmnpqrstvwxz"
+
+
+def bnf_ark(value):
+    """BnF record IDs end in a check character (the NOID check digit), which
+    norm_id drops: 11909772 -> cb11909772t."""
+    s = f"cb{value}"
+    if not re.fullmatch(r"cb\d{8}", s):
+        return None
+    return s + BNF_ALPHABET[sum((i + 1) * BNF_ALPHABET.index(ch) for i, ch in enumerate(s)) % 29]
+
+
+def bnf_query(value):
+    from urllib.parse import quote
+    ark = bnf_ark(value)
+    return ark and ("https://data.bnf.fr/sparql?query=" +
+                    quote(f"SELECT ?p ?o WHERE {{ <http://data.bnf.fr/ark:/12148/{ark}#about> ?p ?o }}"))
+
+
 def url(scheme, value):
+    if scheme == "bnf":
+        return bnf_query(value)
     return {"openlibrary": f"https://openlibrary.org/authors/{value}.json",
             "wikidata": f"https://www.wikidata.org/wiki/Special:EntityData/{value}.json",
             "lc": f"https://id.loc.gov/authorities/names/{value}.marcxml.xml",
@@ -61,16 +82,16 @@ def page(scheme, value):
             "viaf": f"https://viaf.org/viaf/{value}",
             "isni": f"https://isni.org/isni/{value}",
             "gnd": f"https://d-nb.info/gnd/{value}",
-            "bnf": f"https://catalogue.bnf.fr/ark:/12148/cb{value}",
+            "bnf": f"https://data.bnf.fr/ark:/12148/{bnf_ark(value) or 'cb' + str(value)}",
             "worldcat_entity": f"https://id.oclc.org/worldcat/entity/{value}",
             "goodreads": f"https://www.goodreads.com/author/show/{value}",
             "librarything": f"https://www.librarything.com/author/{value}"}.get(scheme)
 
 
-FETCHABLE = [s for s in SCHEMES if url(s, "x")]
+FETCHABLE = [s for s in SCHEMES if url(s, "12345678")]
 ENDPOINT = {"openlibrary": "ol:author-record", "wikidata": "wd:entity", "lc": "lc:name-marc",
-            "viaf": "viaf:cluster"}
-ACCEPT = {"lc": "application/xml"}
+            "viaf": "viaf:cluster", "bnf": "bnf:person"}
+ACCEPT = {"lc": "application/xml", "bnf": "application/sparql-results+json"}
 
 
 def empty():
@@ -78,10 +99,10 @@ def empty():
             "places": [], "titles": [], "same_as": [], "redirect": None, "see_also": []}
 
 
-def add_link(a, scheme, value, prop):
+def add_link(a, scheme, value, prop, **extra):
     i = ident(scheme, value)
     if i and all(x["to"] != i for x in a["same_as"]):
-        a["same_as"].append({"to": i, "property": prop})
+        a["same_as"].append({"to": i, "property": prop, **{k: v for k, v in extra.items() if v}})
 
 
 def first_sentence(text):
@@ -137,8 +158,12 @@ def parse_wikidata(body):
     for prop, scheme in WD_PROPS.items():
         for c in claims.get(prop, []):
             v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
-            if isinstance(v, str):
-                add_link(a, scheme, v, prop)
+            if isinstance(v, str) and c.get("rank") != "deprecated":
+                # P1810 "subject named as": the name the other record uses, which shows
+                # pen names and personas (an ID for "Galbraith, Robert" on Rowling's item).
+                named = [((q.get("datavalue") or {}).get("value")) for q in (c.get("qualifiers") or {}).get("P1810", [])]
+                add_link(a, scheme, v, prop, named_as=next((n for n in named if isinstance(n, str)), None),
+                         rank=c.get("rank") if c.get("rank") == "preferred" else None)
     return a
 
 
@@ -234,7 +259,32 @@ def parse_viaf(body):
     return a
 
 
-PARSERS = {"openlibrary": parse_openlibrary, "wikidata": parse_wikidata, "lc": parse_lc, "viaf": parse_viaf}
+def parse_bnf(body):
+    """data.bnf.fr: every triple about the person (SPARQL JSON)."""
+    a = empty()
+    rows = ((body or {}).get("results") or {}).get("bindings") if isinstance(body, dict) else None
+    if not rows:
+        return a
+    by = {}
+    for r in rows:
+        by.setdefault(r["p"]["value"].rsplit("/", 1)[-1].rsplit("#", 1)[-1], []).append(r["o"]["value"])
+    a["name"] = (by.get("name") or [None])[0]
+    a["born"] = (by.get("firstYear") or [None])[0]
+    a["died"] = (by.get("lastYear") or [None])[0]
+    a["description"] = (by.get("biographicalInformation") or [None])[0]
+    a["places"] = sorted({x.rsplit("/", 1)[-1].upper() for x in by.get("countryAssociatedWithThePerson", [])})
+    for x in by.get("sameAs", []):
+        m = re.match(r"https?://viaf\.org/viaf/(\d+)", x)
+        if m:
+            add_link(a, "viaf", m.group(1), "owl:sameAs")
+    for x in by.get("seeAlso", []):  # the person's other identities (pen names)
+        m = re.search(r"/cb(\d{8})\w#about", x)
+        if m:
+            a["see_also"].append({"name": None, "to": ident("bnf", m.group(1))})
+    return a
+
+
+PARSERS = {"openlibrary": parse_openlibrary, "wikidata": parse_wikidata, "lc": parse_lc, "viaf": parse_viaf, "bnf": parse_bnf}
 
 
 def parse(scheme, body):

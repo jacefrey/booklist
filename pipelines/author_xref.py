@@ -175,7 +175,8 @@ def find_author(name):
     if len(rows) != 1:
         raise SystemExit(f"{name}: {'no' if not rows else 'more than one'} author matches")
     a = rows[0]
-    a["works"] = q("SELECT w.title, w.first_pub_year AS year FROM booklist.core.works AS w "
+    a["works"] = q("SELECT META(w).id AS id, w.title, w.first_pub_year AS year, w.ids.openlibrary AS ol "
+                   "FROM booklist.core.works AS w "
                    "WHERE w.author_id = $id ORDER BY w.first_pub_year, w.title", {"id": a["id"]})
     a["titles"] = [w["title"] for w in a["works"]]
     a["links"] = q("SELECT d.source, d.source_id, d.evidence FROM booklist.core.author_ids AS d "
@@ -252,6 +253,22 @@ ORDER = {"name": ["lc", "wikidata", "openlibrary", "viaf", "booklist"],
          "places": ["lc", "viaf"]}
 
 
+def same_name(a, b):
+    """Looser than name_ok, for telling a pen name from a fuller form of the same name:
+    initials are ignored, and one name's words may be a subset of the other's
+    when the surnames agree ("Robert Heinlein" = "Robert A. Heinlein" = "Heinlein, Robert Anson")."""
+    if NM.name_ok(a, b):
+        return True
+    ta = [t for t in NM.name_tokens(V.direct_order(a)) if len(t) > 1]
+    tb = [t for t in NM.name_tokens(V.direct_order(b)) if len(t) > 1]
+    la = NM.ascii_low(V.direct_order(a)).split()[-1:] if a else []
+    lb = NM.ascii_low(V.direct_order(b)).split()[-1:] if b else []
+    if not ta or not tb or la != lb:
+        return False
+    short, long_ = sorted((set(ta), set(tb)), key=len)
+    return short <= long_
+
+
 def build(author, records, parsed, represented):
     """Columns for the matrix, the identifier vote, and the golden record."""
     cols = [{"id": "booklist", "scheme": "booklist", "value": author["id"], "kind": "ours",
@@ -272,6 +289,17 @@ def build(author, records, parsed, represented):
     cands = {}
     for i in set(represented) | {x for s in asserts.values() for x in s} | set(records):
         cands.setdefault(i.split(":", 1)[0], set()).add(i)
+    # An ID that a source labels with another name (Wikidata's "subject named as") belongs to
+    # another identity of the author, a pen name or persona, unless that name is ours.
+    ours = [author["name"], *(author.get("name_variants") or [])]
+    aliases = {}
+    for c in cols:
+        for l in c["attrs"]["same_as"]:
+            n = l.get("named_as")
+            if n:
+                n = V.direct_order(V.strip_dates(n))
+                if not any(same_name(o, n) for o in ours) and not re.search(r"[^\x00-\u024f]", n):
+                    aliases.setdefault(l["to"], n)
     vote, golden_ids = {}, {}
     for scheme, cs in cands.items():
         for c in cs:
@@ -280,7 +308,7 @@ def build(author, records, parsed, represented):
             redirected = (parsed.get(c) or {}).get("redirect")
             vote[c] = {"support": len(pointed | back), "pointed_by": sorted(pointed), "points_to": sorted(back),
                        "redirect": redirected, "linked": c in represented}
-        ok = [c for c in cs if not vote[c]["redirect"] and vote[c]["support"] > 0]
+        ok = [c for c in cs if not vote[c]["redirect"] and vote[c]["support"] > 0 and c not in aliases]
         if ok:
             top = max(vote[c]["support"] for c in ok)
             golden_ids[scheme] = sorted(c for c in ok if vote[c]["support"] == top)
@@ -288,17 +316,20 @@ def build(author, records, parsed, represented):
     # see-also), and Wikidata lists them all on one item, so they tie or compete in the vote.
     # Where the tie has one record with our name, that one is primary; a record whose name is
     # not ours but is named in a see-also of the author's records is another identity.
-    ours = [author["name"], *(author.get("name_variants") or [])]
     named = lambda c: (parsed.get(c) or {}).get("name")
     is_ours = lambda c: bool(named(c)) and any(NM.name_ok(o, named(c)) for o in ours)
     for scheme, win in list(golden_ids.items()):
         if len(win) > 1 and sum(map(is_ours, win)) == 1:
             golden_ids[scheme] = [c for c in win if is_ours(c)]
-    see_also = {tuple(NM.name_tokens(x["name"])) for p in parsed.values() for x in p.get("see_also", [])}
+    see_also = {tuple(NM.name_tokens(x["name"])) for p in parsed.values() for x in p.get("see_also", []) if x.get("name")}
+    see_also_ids = {x["to"] for p in parsed.values() for x in p.get("see_also", []) if x.get("to")}
     identities = {c: named(c) for c in parsed
                   if named(c) and not is_ours(c) and c not in sum(golden_ids.values(), [])
-                  and (tuple(NM.name_tokens(named(c))) in see_also
-                       or any(NM.name_ok(o, x["name"]) for o in ours for x in parsed[c].get("see_also", [])))}
+                  and (tuple(NM.name_tokens(named(c))) in see_also or c in see_also_ids
+                       or any(x.get("name") and NM.name_ok(o, x["name"]) for o in ours for x in parsed[c].get("see_also", [])))}
+    for i, n in aliases.items():
+        if i not in sum(golden_ids.values(), []):
+            identities.setdefault(i, n)
     golden_cols = [c for c in cols if c["id"] == "booklist" or c["id"] in sum(golden_ids.values(), [])]
     rejected = []
 
@@ -339,29 +370,46 @@ def build(author, records, parsed, represented):
 
 
 def findings(author, cols, vote, g, represented):
+    """Each finding: key (check and subject, stable across runs), check, text, data.
+    A decision in ops.decisions with the same key resolves it."""
     out = []
+
+    def add(check, subject, text, **data):
+        out.append({"key": f"{check}:{author['id']}:{subject}", "check": check, "subject": subject,
+                    "text": text, "data": data})
+
+    names_by_id = {c["id"]: c["attrs"].get("name") for c in cols}
     for scheme, win in sorted(g["ids"].items(), key=lambda x: V.SCHEMES.index(x[0])):
         linked = sorted(i for i in represented if i.startswith(scheme + ":"))
         if len(win) > 1:
-            out.append(f"{V.LABELS[scheme]}: {len(win)} identifiers tie ({', '.join(win)}).")
+            add("tie", scheme, f"{V.LABELS[scheme]}: {len(win)} identifiers tie ({', '.join(win)}).",
+                scheme=scheme, ids=win)
         for i in linked:
             if i in g["identities"]:
-                out.append(f"{V.LABELS[scheme]}: we link {i}, the record for another identity "
-                           f"(\"{g['identities'][i]}\"); keep it as an identity, not the main record.")
+                add("identity", i, f"{V.LABELS[scheme]}: we link {i}, the record for another identity "
+                                   f"(\"{g['identities'][i]}\"); keep it as an identity, not the main record.",
+                    scheme=scheme, identifier=i, name=g["identities"][i])
             elif i not in win:
                 best = max(win, key=lambda w: vote[w]["support"])
-                out.append(f"{V.LABELS[scheme]}: we link {i} (support {vote[i]['support']}), but the records "
-                           f"point to {best} (support {vote[best]['support']}).")
+                add("relink", i, f"{V.LABELS[scheme]}: we link {i} (support {vote[i]['support']}), but the records "
+                                 f"point to {best} (support {vote[best]['support']}).",
+                    scheme=scheme, linked=i, to=best, support_linked=vote[i]["support"],
+                    support_to=vote[best]["support"], linked_redirects_to=(vote[i].get("redirect")),
+                    linked_name=names_by_id.get(i), our_name=author["name"])
         for w in win:
             if w not in represented and scheme in V.FETCHABLE + ["isni", "gnd", "bnf"]:
-                out.append(f"{V.LABELS[scheme]}: {w} is not in our crosswalk yet (support {vote[w]['support']}).")
+                add("missing", w, f"{V.LABELS[scheme]}: {w} is not in our crosswalk yet (support {vote[w]['support']}).",
+                    scheme=scheme, identifier=w, support=vote[w]["support"])
     for c in cols[1:]:
         if c["attrs"].get("redirect"):
-            out.append(f"{c['id']} is a redirect to {c['attrs']['redirect']}.")
+            add("redirect", c["id"], f"{c['id']} is a redirect to {c['attrs']['redirect']}.",
+                identifier=c["id"], to=c["attrs"]["redirect"], linked=c["id"] in represented)
         if c["status"] == 404:
-            out.append(f"{c['id']} is not found at the source.")
+            add("not_found", c["id"], f"{c['id']} is not found at the source.", identifier=c["id"])
     for r in g.get("rejected", []):
-        out.append(f"Source error: {r['from']} gives a death date that is not after the birth date; ignored.")
+        add("bad_death_date", r["from"],
+            f"Source error: {r['from']} gives a death date that is not after the birth date; ignored.",
+            identifier=r["from"])
     # Dates against our works: a same-name person often fails this; so does a wrong work date.
     born, died = year((g.get("born") or {}).get("value")), year((g.get("died") or {}).get("value"))
     for w in author.get("works", []):
@@ -369,18 +417,29 @@ def findings(author, cols, vote, g, represented):
         if not y:
             continue
         if born and y < int(born) + 12:
-            out.append(f"Work date: \"{w['title']}\" has first-publication year {y} (from Open Library), "
-                       f"before the author was 12 (born {born}): probably an Open Library error, or the wrong author.")
+            add("work_date", w["id"], f"Work date: \"{w['title']}\" has first-publication year {y} (from Open Library), "
+                                      f"before the author was 12 (born {born}): probably an Open Library error, or the wrong author.",
+                work_id=w["id"], title=w["title"], year=y, ol=w.get("ol"), born=born, died=died)
         elif died and y > int(died) + 1:
-            out.append(f"Dates: \"{w['title']}\" ({y}) is dated after the author's death ({died}); "
-                       f"posthumous, or a later edition's date.")
+            add("work_date", w["id"], f"Dates: \"{w['title']}\" ({y}) is dated after the author's death ({died}); "
+                                      f"posthumous, or a later edition's date.",
+                work_id=w["id"], title=w["title"], year=y, ol=w.get("ol"), born=born, died=died)
     gn = (g["name"] or {}).get("value")
     known = [gn, *g["names"]["value"]] if gn else []
     for c in cols:
         n = c["attrs"].get("name")
         if n and known and not any(NM.name_ok(k, n) for k in known) and c["id"] in sum(g["ids"].values(), ["booklist"]):
-            out.append(f"Name differs in {c['id']}: \"{n}\".")
+            add("name", c["id"], f"Name differs in {c['id']}: \"{n}\".", identifier=c["id"], name=n, golden=gn)
     return out
+
+
+def decided(findings_, decisions):
+    """Split findings into open and resolved by a decision."""
+    open_, resolved = [], []
+    for f in findings_:
+        d = decisions.get(f["key"])
+        (resolved if d else open_).append({**f, "decision": d} if d else f)
+    return open_, resolved
 
 
 # ---------------------------------------------------------------- reference set
@@ -400,11 +459,13 @@ def reference(set_name, author, g):
         ref, out = have[0]["expected"], []
         for f in ("name", "born", "died"):
             if ref.get(f) != exp.get(f):
-                out.append(f"Reference: {f} is {exp.get(f)!r}; the confirmed reference says {ref.get(f)!r}.")
+                out.append({"key": f"reference:{author['id']}:{f}", "check": "reference", "subject": f, "data": {},
+                            "text": f"Reference: {f} is {exp.get(f)!r}; the confirmed reference says {ref.get(f)!r}."})
         for scheme in sorted(set(ref.get("ids", {})) | set(exp["ids"])):
             a, b = sorted(ref.get("ids", {}).get(scheme, [])), sorted(exp["ids"].get(scheme, []))
             if a != b:
-                out.append(f"Reference: {V.LABELS[scheme]} is {b}; the confirmed reference says {a}.")
+                out.append({"key": f"reference:{author['id']}:{scheme}", "check": "reference", "subject": scheme, "data": {},
+                            "text": f"Reference: {V.LABELS[scheme]} is {b}; the confirmed reference says {a}."})
         return out
     q("UPSERT INTO booklist.ops.reference (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
       {"docs": [{"k": k, "v": {"type": "reference", "set": set_name, "entity": "author", "author_id": author["id"],
@@ -425,7 +486,7 @@ def cell(status, inner, title=""):
     return f'<td class="{status}"{t}>{inner}</td>'
 
 
-def render_author(author, cols, vote, g, notes):
+def render_author(author, cols, vote, g, notes, resolved=()):
     gid = set(sum(g["ids"].values(), []))
     head = ['<th class="attr"></th>', '<th class="golden">Golden record</th>']
     for c in cols:
@@ -536,6 +597,9 @@ def render_author(author, cols, vote, g, notes):
     row("Record checked", '<td class="golden meta">built ' + esc(now()[:10]) + "</td>", per)
 
     notes_html = "".join(f"<li>{esc(n)}</li>" for n in notes) or "<li>No disagreements found.</li>"
+    resolved_html = ("<h3>Resolved by decisions</h3><ul class='notes done'>" + "".join(
+        f"<li>{esc(f['text'])} <span class='more'>Decision: {esc(f['decision']['kind'])}, "
+        f"{esc((f['decision'].get('reason') or ''))}</span></li>" for f in resolved) + "</ul>") if resolved else ""
     life = " – ".join(x for x in [year((g.get("born") or {}).get("value")), year((g.get("died") or {}).get("value"))] if x)
     return f"""
 <section class="author" id="a-{esc(author['id'])}">
@@ -547,6 +611,7 @@ def render_author(author, cols, vote, g, notes):
   </table></div>
   <h3>What the records disagree on</h3>
   <ul class="notes">{notes_html}</ul>
+  {resolved_html}
 </section>"""
 
 
@@ -606,7 +671,7 @@ td.meta, .golden.meta { font-size: 12px; color: var(--mute); }
 .more { color: var(--mute); font-size: 12px; }
 .sup { font-size: 11px; color: var(--mute); }
 .ids a, td a, thead a { color: inherit; } .ids s a { color: var(--mute); }
-.notes { margin: 0; padding-left: 20px; } .notes li { margin: 3px 0; }
+.notes { margin: 0; padding-left: 20px; } .notes.done { color: var(--mute); } .notes li { margin: 3px 0; }
 .summary { margin-bottom: 26px; }
 table.sum th, table.sum td { min-width: 0; padding: 6px 10px; }
 table.sum .num, table.sum td.n, table.sum td.z { text-align: right; font-variant-numeric: tabular-nums; }
@@ -738,16 +803,21 @@ def main():
             parsed.update({i: parse_record(i, r) for i, r in extra.items()})
         save_links(hub, author, records, parsed)
         cols, vote, g = build(author, records, parsed, represented)
-        notes = findings(author, cols, vote, g, represented)
+        found = findings(author, cols, vote, g, represented)
         status = None
         if args.reference:
-            notes += reference(args.reference, author, g)
+            found += reference(args.reference, author, g)
             status = (q("SELECT RAW d.status FROM booklist.ops.reference AS d USE KEYS $k",
                         {"k": [f"{args.reference}:{author['id']}"]}) or [None])[0]
+        decisions = {d["key"]: d for d in q(
+            "SELECT META(d).id AS `key`, d.kind, d.reason, d.decided_at FROM booklist.ops.decisions AS d "
+            "USE KEYS $k WHERE d.status = 'accepted'", {"k": [f["key"] for f in found]})} if found else {}
+        open_, resolved = decided(found, decisions)
+        notes = [f["text"] for f in open_]
         q(f"UPSERT INTO {VAULT}.golden (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
           {"docs": [{"k": hub, "v": {"type": "golden", "hub": hub, "author_id": author["id"], **g,
-                                     "findings": notes, "built_at": now()}}]})
-        sections.append(render_author(author, cols, vote, g, notes))
+                                     "findings": open_, "resolved": resolved, "built_at": now()}}]})
+        sections.append(render_author(author, cols, vote, g, notes, resolved))
         summary.append({**summarise(author, g, notes, len(records)), "status": status})
         names.append((g["name"] or {}).get("value") or author["name"])
         print(f"{name}: {len(records)} records ({stats}); {len(notes)} findings", file=sys.stderr)

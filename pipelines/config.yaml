@@ -28,7 +28,9 @@ capella:
   scopes:
     raw: [openlibrary, master_v2, isbndb, wikidata, loc]
     core: [works, lists, appearances, aliases, authors, author_ids]
-    ops: [review_queue, match_proposals, ol_corrections, author_checks, reference]
+    # decisions: rulings that every build applies; upstream: proposed
+    # corrections to the sources, sent only after review.
+    ops: [review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream]
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     vault: [identifier, response, same_as, represents, golden]
@@ -80,6 +82,12 @@ capella:
     - name: reference_by_set
       keyspace: ops.reference
       definition: CREATE INDEX reference_by_set ON booklist.ops.reference(`set`, status)
+    - name: decisions_by_kind
+      keyspace: ops.decisions
+      definition: CREATE INDEX decisions_by_kind ON booklist.ops.decisions(kind, status, author_id)
+    - name: upstream_by_source
+      keyspace: ops.upstream
+      definition: CREATE INDEX upstream_by_source ON booklist.ops.upstream(source, status)
     - name: same_as_by_from
       keyspace: vault.same_as
       definition: CREATE INDEX same_as_by_from ON booklist.vault.same_as(from_id)
@@ -129,6 +137,8 @@ cache:
     "wd:entity": {max_age_days: 30, not_found_days: 7}          # Special:EntityData/{Q}.json
     "lc:name-marc": {max_age_days: 180, not_found_days: 30}     # LC name record, full MARC XML
     "viaf:cluster": {max_age_days: 90, not_found_days: 30}      # VIAF cluster JSON
+    "bnf:person": {max_age_days: 90, not_found_days: 30}        # data.bnf.fr triples about a person
+    "wdq:works-by": {max_age_days: 30, not_found_days: 7}       # Wikidata works by an author, with dates
 
 windmill:
   workspace: booklist-windmill

@@ -152,6 +152,13 @@ value:
               ON KEY s.k
               WHEN NOT MATCHED THEN INSERT s.v
 
+    - id: apply_decisions
+      summary: Apply accepted decisions (ops.decisions) so a rebuild never undoes them
+      value:
+        type: flow
+        path: f/booklist/apply_decisions
+        input_transforms: {}
+
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object

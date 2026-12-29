@@ -1,0 +1,142 @@
+# Apply accepted decisions (ops.decisions) to core. Runs at the end of every
+# flow that rebuilds the parts of core a decision can touch, so a rebuild
+# never undoes a decision. Idempotent.
+# Identifiers in decisions are vault identifiers ("bnf:12056521"); core keeps
+# source IDs as found, so BnF IDs there may end in a check character.
+summary: Decisions - apply to core
+description: >-
+  Relinks authors' identifiers, marks other identities (pen names), adds
+  missing identifiers and corrects work years, from accepted decisions.
+value:
+  modules:
+    - id: relink_openlibrary
+      summary: Point authors at the Open Library record the sources agree on
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.authors AS a
+              USING (
+                SELECT d.author_id, META(d).id AS dk,
+                       SPLIT(d.data.`to`, ":")[1] AS ol_to, SPLIT(d.data.`from`, ":")[1] AS ol_from
+                FROM booklist.ops.decisions AS d
+                WHERE d.kind = "relink" AND d.status = "accepted" AND d.author_id IS VALUED
+                  AND d.data.scheme = "openlibrary"
+              ) AS s
+              ON KEY s.author_id
+              WHEN MATCHED THEN UPDATE SET
+                a.ids.openlibrary = s.ol_to,
+                a.ids.openlibrary_duplicates = ARRAY_DISTINCT(ARRAY_APPEND(
+                  ARRAY x FOR x IN IFMISSINGORNULL(a.ids.openlibrary_duplicates, []) WHEN x != s.ol_to END, s.ol_from)),
+                a.decisions = ARRAY_DISTINCT(ARRAY_APPEND(IFMISSINGORNULL(a.decisions, []), s.dk))
+
+    - id: unlink
+      summary: Mark the identifiers a relink replaces as duplicates of the main one
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.author_ids AS x
+              USING (
+                SELECT META(y).id AS k, d.data.`to` AS main_id, META(d).id AS dk
+                FROM booklist.ops.decisions AS d
+                JOIN booklist.core.author_ids AS y
+                  ON y.author_id = d.author_id AND y.source = d.data.scheme
+                 AND (y.source_id = SPLIT(d.data.`from`, ":")[1]
+                      OR (y.source = "bnf" AND SUBSTR(y.source_id, 0, 8) = SPLIT(d.data.`from`, ":")[1]))
+                WHERE d.kind = "relink" AND d.status = "accepted" AND d.author_id IS VALUED
+              ) AS s
+              ON KEY s.k
+              WHEN MATCHED THEN UPDATE SET x.`role` = "duplicate", x.duplicate_of = s.main_id, x.decision = s.dk
+
+    - id: link
+      summary: Add the identifiers relinks and additions name, keeping any evidence already there
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.author_ids AS x
+              USING (
+                SELECT d.author_id || "::" || d.data.scheme || "::" || SPLIT(IFMISSINGORNULL(d.data.`to`, d.data.identifier), ":")[1] AS k,
+                       {"found_via": "decision", "cache_key": META(d).id} AS ev,
+                       {"type": "author_id", "author_id": d.author_id, "source": d.data.scheme,
+                        "source_id": SPLIT(IFMISSINGORNULL(d.data.`to`, d.data.identifier), ":")[1],
+                        "conflict": false, "evidence": [{"found_via": "decision", "cache_key": META(d).id}],
+                        "role": CASE WHEN d.data.scheme = "openlibrary" THEN "main" END,
+                        "built_at": NOW_STR()} AS v
+                FROM booklist.ops.decisions AS d
+                WHERE d.kind IN ["relink", "add_id"] AND d.status = "accepted" AND d.author_id IS VALUED
+              ) AS s
+              ON KEY s.k
+              WHEN MATCHED THEN UPDATE SET x.evidence = ARRAY_DISTINCT(ARRAY_APPEND(IFMISSINGORNULL(x.evidence, []), s.ev)),
+                x.`role` = IFMISSINGORNULL(s.v.`role`, x.`role`)
+              WHEN NOT MATCHED THEN INSERT s.v
+
+    - id: identities
+      summary: Mark pen-name and persona records as other identities
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.author_ids AS x
+              USING (
+                SELECT META(y).id AS k, d.data.name AS name, META(d).id AS dk
+                FROM booklist.ops.decisions AS d
+                JOIN booklist.core.author_ids AS y
+                  ON y.author_id = d.author_id AND y.source = d.data.scheme
+                 AND (y.source_id = SPLIT(d.data.identifier, ":")[1]
+                      OR (y.source = "bnf" AND SUBSTR(y.source_id, 0, 8) = SPLIT(d.data.identifier, ":")[1]))
+                WHERE d.kind = "identity" AND d.status = "accepted" AND d.author_id IS VALUED
+              ) AS s
+              ON KEY s.k
+              WHEN MATCHED THEN UPDATE SET x.`role` = "other_identity", x.identity_name = s.name, x.decision = s.dk
+
+    - id: work_years
+      summary: Correct works' first-publication years
+      value:
+        type: script
+        path: f/booklist/capella_query
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          statement:
+            type: static
+            value: |
+              MERGE INTO booklist.core.works AS w
+              USING (
+                SELECT d.data.work_id AS k, d.data.`value` AS y, META(d).id AS dk
+                FROM booklist.ops.decisions AS d
+                WHERE d.kind = "work_year" AND d.status = "accepted" AND d.author_id IS VALUED
+              ) AS s
+              ON KEY s.k
+              WHEN MATCHED THEN UPDATE SET w.first_pub_year = s.y, w.first_pub_year_from = s.dk
+
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  properties: {}

@@ -1,6 +1,8 @@
 # Curating the API vault: checks, findings and decisions
 
-Date: 2026-12-29. Status: design proposal. Builds on
+Date: 2026-12-29. Status: decisions and the upstream outbox are built for
+authors (`pipelines/author_decide.py`, the `apply_decisions` flow; see
+`pipelines/README.md`); the rest is a design proposal. Builds on
 `2026-12-29-api-vault.md` and the author prototype (`pipelines/author_xref.py`).
 
 ## Goal
@@ -109,6 +111,10 @@ Sources aren't equal and aren't independent:
 - **ruling:** accept, reject, relink to X, or set a value
 - **reason**, **who**, **when**
 - **evidence:** the response keys the reviewer looked at
+
+As built for authors: a finding has a stable key, `<check>:<author_id>:<subject>`,
+and its decision has the same key, so it stays resolved across runs. Rules
+settle most findings (`author_decide.py`); the owner settles the rest.
 
 The golden-record rules read decisions first. A decision that the sources
 later make moot (an upstream fix lands) is flagged for review, not
