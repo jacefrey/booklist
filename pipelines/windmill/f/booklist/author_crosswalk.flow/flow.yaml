@@ -1,13 +1,17 @@
 # Author crosswalk: one row per (our author, source, source ID) in
 # core.author_ids, with evidence pointing at the cached record that holds
 # the details: the Open Library author record (ol:author:<key>) or the
-# Wikidata answer for that key (wd:ol-author:<key>). Rebuilt in full each run.
+# Wikidata answer for that key (wd:ol-author:<key>). Authors still without
+# Wikidata: Library of Congress name search (lc:name-search), accepted only
+# when one candidate's LC record (lc:name) cites one of our titles, then
+# Wikidata by that LC ID (wd:lc-author). Rebuilt in full each run.
 # Windmill caps a step's result at 2 MB, so the lookup of cached author
 # records returns only the fields the crosswalk uses.
 summary: Authors - crosswalk to other authorities
 description: Links each author in core.authors to IDs in other sources (Wikidata, VIAF, LC, GND, ISNI,
-  BnF, WorldCat Entities, Goodreads, LibraryThing), from Open Library author records and Wikidata, in
-  core.author_ids. Each row points at the cached record with the details.
+  BnF, WorldCat Entities, Goodreads, LibraryThing), from Open Library author records and Wikidata, and
+  for authors those don't link, a Library of Congress name search confirmed by one of our titles, in core.author_ids.
+  Each row points at the cached record with the details.
 value:
   modules:
   - id: authors
@@ -25,7 +29,8 @@ value:
         statement:
           type: static
           value: |
-            SELECT META(a).id AS author_id, a.ids.openlibrary AS ol, a.ids.openlibrary_duplicates AS dups
+            SELECT META(a).id AS author_id, a.name, a.ids.openlibrary AS ol,
+                   a.ids.openlibrary_duplicates AS dups
             FROM booklist.core.authors AS a
   - id: ol_plan
     summary: 'List the cache keys for: Fetch Open Library author records'
@@ -146,6 +151,217 @@ value:
           value: |
             UPSERT INTO booklist.`raw`.wikidata (KEY k, VALUE v)
             SELECT d.k, d.v FROM $docs AS d
+  - id: titles
+    summary: Our titles per author, to confirm Library of Congress matches
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: &id003
+          type: static
+          value: $res:f/booklist/capella
+        params:
+          type: javascript
+          expr: ({})
+        statement:
+          type: static
+          value: |
+            SELECT w.author_id, ARRAY_AGG(w.title) AS titles
+            FROM booklist.core.works AS w
+            WHERE w.author_id IS VALUED
+            GROUP BY w.author_id
+  - id: lc_plan
+    summary: 'List the cache keys for: Search Library of Congress names for authors without a Wikidata
+      link'
+    value:
+      type: script
+      path: f/booklist/loc_name_search
+      input_transforms:
+        authors:
+          type: javascript
+          expr: results.authors
+        linked:
+          type: javascript
+          expr: results.authors.filter(a => [a.ol, ...(a.dups || [])].some(k => k && ((results.wd.by_ol[k]
+            || []).length || (((results.ol.authors[k] || {}).remote_ids || {}).wikidata)))).map(a => a.author_id)
+        plan_only:
+          type: static
+          value: true
+  - id: lc_cached
+    summary: Look those keys up in raw.loc
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({keys: results.lc_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.loc AS d USE KEYS $keys
+  - id: lc
+    summary: Search Library of Congress names for authors without a Wikidata link (only what isn't cached
+      and fresh)
+    value:
+      type: script
+      path: f/booklist/loc_name_search
+      input_transforms:
+        authors:
+          type: javascript
+          expr: results.authors
+        linked:
+          type: javascript
+          expr: results.authors.filter(a => [a.ol, ...(a.dups || [])].some(k => k && ((results.wd.by_ol[k]
+            || []).length || (((results.ol.authors[k] || {}).remote_ids || {}).wikidata)))).map(a => a.author_id)
+        cached:
+          type: javascript
+          expr: results.lc_cached
+        policy: &id004
+          type: static
+          value: $var:f/booklist/cache_policy
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: lc_save
+    summary: Store the new answers in raw.loc
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({docs: results.lc.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.loc (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: lcr_plan
+    summary: 'List the cache keys for: Fetch the Library of Congress records of the candidates'
+    value:
+      type: script
+      path: f/booklist/loc_name_records
+      input_transforms:
+        searches:
+          type: javascript
+          expr: results.lc.by_name
+        plan_only:
+          type: static
+          value: true
+  - id: lcr_cached
+    summary: Look those keys up in raw.loc
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({keys: results.lcr_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.loc AS d USE KEYS $keys
+  - id: lcr
+    summary: Fetch the Library of Congress records of the candidates (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/loc_name_records
+      input_transforms:
+        searches:
+          type: javascript
+          expr: results.lc.by_name
+        cached:
+          type: javascript
+          expr: results.lcr_cached
+        policy: *id004
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: lcr_save
+    summary: Store the new answers in raw.loc
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({docs: results.lcr.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.loc (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
+  - id: wdl_plan
+    summary: 'List the cache keys for: Find Wikidata items for the candidates'' LC IDs'
+    value:
+      type: script
+      path: f/booklist/wikidata_authors_by_ol
+      input_transforms:
+        keys:
+          type: javascript
+          expr: Object.keys(results.lcr.records)
+        by:
+          type: static
+          value: lc
+        plan_only:
+          type: static
+          value: true
+  - id: wdl_cached
+    summary: Look those keys up in raw.wikidata
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({keys: results.wdl_plan})'
+        statement:
+          type: static
+          value: |
+            SELECT META(d).id AS k, d.status, d.fetched_at, d.body
+            FROM booklist.`raw`.wikidata AS d USE KEYS $keys
+  - id: wdl
+    summary: Find Wikidata items for the candidates' LC IDs (only what isn't cached and fresh)
+    value:
+      type: script
+      path: f/booklist/wikidata_authors_by_ol
+      input_transforms:
+        keys:
+          type: javascript
+          expr: Object.keys(results.lcr.records)
+        by:
+          type: static
+          value: lc
+        cached:
+          type: javascript
+          expr: results.wdl_cached
+        policy: *id004
+        max_age_days:
+          type: javascript
+          expr: flow_input.max_age_days
+  - id: wdl_save
+    summary: Store the new answers in raw.wikidata
+    value:
+      type: script
+      path: f/booklist/capella_query
+      input_transforms:
+        capella: *id003
+        params:
+          type: javascript
+          expr: '({docs: results.wdl.cache})'
+        statement:
+          type: static
+          value: |
+            UPSERT INTO booklist.`raw`.wikidata (KEY k, VALUE v)
+            SELECT d.k, d.v FROM $docs AS d
   - id: decide
     summary: 'Build crosswalk rows: author, source, source ID, evidence'
     value:
@@ -161,6 +377,18 @@ value:
         wd_by_ol:
           type: javascript
           expr: results.wd.by_ol
+        lc_search:
+          type: javascript
+          expr: results.lc.by_name
+        lc_records:
+          type: javascript
+          expr: results.lcr.records
+        wd_by_lc:
+          type: javascript
+          expr: results.wdl.by_ol
+        titles:
+          type: javascript
+          expr: results.titles
   - id: clear
     summary: Remove the previous crosswalk
     value:

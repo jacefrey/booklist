@@ -14,7 +14,7 @@ capella:
     region: us-east-2
   bucket: booklist
   scopes:
-    raw: [openlibrary, master_v2, isbndb, wikidata]
+    raw: [openlibrary, master_v2, isbndb, wikidata, loc]
     core: [works, lists, appearances, aliases, authors, author_ids]
     ops: [review_queue, match_proposals, ol_corrections, author_checks]
   indexes:
@@ -73,6 +73,9 @@ cache:
     "isbndb:books": {max_age_days: 180, not_found_days: 30}   # ISBNdb /books/{query}
     "ol:author": {max_age_days: 90, not_found_days: 30}       # /authors/{key}.json
     "wd:ol-author": {max_age_days: 30, not_found_days: 7}     # Wikidata items with P648 = key
+    "wd:lc-author": {max_age_days: 30, not_found_days: 7}     # Wikidata items with P244 = LCCN
+    "lc:name-search": {max_age_days: 90, not_found_days: 30}  # id.loc.gov names suggest2
+    "lc:name": {max_age_days: 180, not_found_days: 30}        # LC name record (MARC XML, cut down)
 
 windmill:
   workspace: booklist-windmill

@@ -289,7 +289,19 @@ def windmill_resource(cfg, wm, conn):
                                       "resource_type": c["resource_type"]["name"]})
 
 
+def contains(stored, ours):
+    """True if everything in ours is in stored (Windmill adds fields of its own)."""
+    if isinstance(ours, dict):
+        return isinstance(stored, dict) and all(contains(stored.get(k), v) for k, v in ours.items())
+    if isinstance(ours, list):
+        return isinstance(stored, list) and len(stored) == len(ours) and \
+            all(contains(a, b) for a, b in zip(stored, ours))
+    return stored == ours
+
+
 def windmill_code(cfg, wm):
+    # Unchanged scripts and flows are skipped: each deploy starts a Windmill
+    # dependency job, which counts against the execution limit.
     root = HERE / cfg["windmill"]["source_dir"]
     log("Windmill: scripts, flows, schedules")
     prune(cfg, wm, root)
@@ -297,6 +309,11 @@ def windmill_code(cfg, wm):
         path = f.relative_to(root).with_suffix("").as_posix()
         content = f.read_text()
         summary = content.splitlines()[0].lstrip("# ").strip()
+        if wm.exists(f"/scripts/exists/p/{path}"):
+            cur = wm.api.get(f"{wm.w}/scripts/get/p/{path}") or {}
+            if cur.get("content") == content and cur.get("summary") == summary:
+                log(f"  script {path}: unchanged")
+                continue
         log(f"  script {path}: deploying")
         wm.post("/scripts/create", {"path": path, "summary": summary, "content": content,
                                     "language": "python3", "auto_parent": True})
@@ -307,6 +324,10 @@ def windmill_code(cfg, wm):
                 "description": flow.get("description", ""),
                 "value": flow["value"], "schema": flow.get("schema")}
         if wm.exists(f"/flows/exists/{path}"):
+            cur = wm.api.get(f"{wm.w}/flows/get/{path}") or {}
+            if contains(cur, {k: v for k, v in body.items() if k != "path"}):
+                log(f"  flow {path}: unchanged")
+                continue
             log(f"  flow {path}: updating")
             wm.post(f"/flows/update/{path}", body)
         else:

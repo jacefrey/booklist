@@ -139,6 +139,9 @@ the request:
 | `ol:search:<query>` | Open Library search by title and author key |
 | `isbndb:books:<query>` | ISBNdb `/books/{query}`; each book cut to the fields we use |
 | `ol:author:<author key>` | Open Library `/authors/{key}.json` |
+| `lc:name-search:<query>` | Library of Congress name search (`suggest2`, personal names) (`raw.loc`) |
+| `lc:name:<lccn>` | Library of Congress name record: heading, variants, dates, cited sources (670), links (024) (`raw.loc`) |
+| `wd:lc-author:<lccn>` | Wikidata items whose LC ID (P244) is that LCCN (`raw.wikidata`) |
 | `wd:ol-author:<author key>` | Wikidata items whose Open Library ID (P648) is that key, with their other authority IDs (`raw.wikidata`; 200 keys per SPARQL request) |
 
 Queries in keys are lowercased with accents and punctuation removed. Each
@@ -173,4 +176,13 @@ details. Sources of links (`found_via`): our own Open Library match (`
 booklist_author_master`, `role` main or duplicate), the Open Library author
 record's `remote_ids`, and Wikidata items that link the author's Open
 Library key. `conflict` is true when one source gives an author more than
-one ID. The flow rebuilds the whole collection each run, from the cache.
+one ID.
+
+For authors still without a Wikidata link, the flow searches Library of
+Congress names and accepts a candidate only when it is the one whose LC
+record cites one of our titles for that author (`found_via:
+lc_name_search`, `match: name_and_title`); that record's links and the
+Wikidata item for its LC ID follow (`found_via: lc`, `wikidata_by_lc`). A
+name alone isn't accepted (common names match other people), nor is an Open
+Library author's bibliography, which can merge people with the same name.
+The decide step's `lc_fallback` output counts outcomes. The flow rebuilds the whole collection each run, from the cache.
