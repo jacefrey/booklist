@@ -36,23 +36,33 @@ Inputs
 - booklist_v2: the attributes the v2 build put on the hub (where a decision
   has since overwritten one, the decision's recorded "was").
 
-Choosing the Wikidata item (title, publication and language rules, version 2):
-the item our work is linked to in vault.represents, else the hub's Wikidata
-ID, else the one work item with its Open Library ID; and only if one of its
-titles matches ours (otherwise it is a wrong link, kept as a reason).
-English variants (American, British, Australian English) count as English;
-a language with no known code is kept as its item.
+Choosing the Wikidata work item (rule version 4): the item our work is linked
+to in vault.represents, else the hub's Wikidata ID, else the one item with
+its Open Library ID (P648). An edition item (P629, an instance of edition, or
+an ISBN) is followed to its work. Failing that, the one work by the author
+(P50) whose title matches ours exactly (with several, the one with clearly the
+most Wikipedia articles). A work item counts only if one of its titles
+matches ours. Batched queries are cached in the vault under a name that
+includes the query text.
 
-Rules (a faithful port of v2: no value changes without a decision)
+Rules
 - display_title: booklist_v2 (the title our lists use); else Wikidata's
   English label. original_title: Wikidata P1476 when not English.
-- first_pub_year: decision; else booklist_v2; else Wikidata's earliest
-  P577. A Wikidata year more than a year away is kept as a candidate and
-  counted as a conflict, not applied.
+- first_pub_year: decision; else the Wikidata work item's earliest P577; else
+  booklist_v2 (which is Open Library's first_publish_year). A year before the
+  author turned 10, more than 35 years after the author died (unless both
+  sources agree on it), or in the future, is implausible: kept as a
+  candidate, never chosen, and null with a reason if nothing else is left.
+  Life dates come from the author's Wikidata item, and count only when that
+  link is corroborated (one of their works resolves to an item naming them).
 - form_class: decision; else booklist_v2. form_terms: accepted form_term
   decisions, sorted.
-- original_language: Wikidata P407; else null ("no source gives one").
+- original_language: Wikidata P407 (English variants count as English); else
+  null with a reason.
 Ties are broken by a stable order (source rank, then the candidate's key).
+With --propose, the Wikidata errors these rules find (an implausible P577 on
+a work item; an Open Library work ID on an edition item) are queued in
+ops.upstream as proposed.
 
 The mart (mart.works_current, one document per work) assembles the hub's
 identity and the current value of every satellite, with the source of each
@@ -64,6 +74,7 @@ attributes stay as they were, as the booklist_v2 source.
 """
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
@@ -82,8 +93,8 @@ import work_xref as WX  # noqa: E402
 
 q, now = AX.q, AX.now
 # Bump a version when its rule changes: every work then gets a new version, recording the change.
-RULES = {"work_title": ("bv_works.title", 2), "work_publication": ("bv_works.publication", 2),
-         "work_form": ("bv_works.form", 1), "work_language": ("bv_works.language", 2)}
+RULES = {"work_title": ("bv_works.title", 4), "work_publication": ("bv_works.publication", 4),
+         "work_form": ("bv_works.form", 1), "work_language": ("bv_works.language", 4)}
 
 
 # ---------------------------------------------------------------- inputs
@@ -119,37 +130,37 @@ def decisions(ids, t):
     return out, t
 
 
-def wikidata(works, http):
-    """{work_id: (item record or None, why, input keys)} from batched Wikidata queries."""
-    ols = sorted({w["ids"]["openlibrary"] for w in works if (w.get("ids") or {}).get("openlibrary")})
-    linked = {}  # work -> the Wikidata item work_xref linked it to
-    for r in q("SELECT r.hub, r.identifier FROM booklist.vault.represents AS r "
-               "WHERE r.hub LIKE 'work:%' AND r.identifier LIKE 'wikidata:%'"):
-        linked[r["hub"][5:]] = r["identifier"][9:]
-    qids = sorted({w["ids"]["wikidata"] for w in works
-                   if re.fullmatch(r"Q\d+", str((w.get("ids") or {}).get("wikidata") or ""))} | set(linked.values()))
-    sel = """?w ?ol ?title ?label ?date ?lang ?partof ?editionof WHERE { %s
+SEL = """?w ?ol ?title ?label ?date ?lang ?partof ?editionof ?inst ?isbn ?author ?links WHERE { %s
   OPTIONAL { ?w wdt:P648 ?ol }
   OPTIONAL { ?w wdt:P1476 ?title } OPTIONAL { ?w rdfs:label ?label FILTER(LANG(?label) = "en") }
   OPTIONAL { ?w wdt:P577 ?date } OPTIONAL { ?w wdt:P407 ?lang }
-  OPTIONAL { ?w wdt:P361 ?partof } OPTIONAL { ?w wdt:P629 ?editionof } }"""
+  OPTIONAL { ?w wdt:P361 ?partof } OPTIONAL { ?w wdt:P629 ?editionof } OPTIONAL { ?w wdt:P31 ?inst }
+  OPTIONAL { ?w wdt:P212|wdt:P957 ?isbn } OPTIONAL { ?w wdt:P50 ?author }
+  OPTIONAL { ?w wikibase:sitelinks ?links } }"""
+EDITION_CLASSES = {"Q3331189", "Q122731938"}  # version, edition or translation; literary work edition
+
+
+def wd_items(http, ols=(), qids=(), tag="bv-works"):
+    """Item records from batched queries kept in the vault: by Open Library ID (P648) and by QID."""
     rows, inputs = [], []
+    ols, qids = sorted(set(ols)), sorted(set(qids))
     for n in range(0, len(ols), 100):
         chunk = ols[n:n + 100]
-        name = f"bv-works-ol:{WX.digest(chunk)}"
-        rows += WX.sparql(name, "SELECT " + sel % ("VALUES ?ol { %s } ?w wdt:P648 ?ol ."
+        name = f"{tag}-ol:{WX.digest(chunk + [SEL])}"  # the query text is part of the name: a changed
+        rows += WX.sparql(name, "SELECT " + SEL % ("VALUES ?ol { %s } ?w wdt:P648 ?ol ."
                                                    % " ".join(f'"{x}"' for x in chunk)), http)
         inputs.append(f"wdq:{name}")
     for n in range(0, len(qids), 100):
         chunk = qids[n:n + 100]
-        name = f"bv-works-q:{WX.digest(chunk)}"
-        rows += WX.sparql(name, "SELECT " + sel % ("VALUES ?w { %s }" % " ".join(f"wd:{x}" for x in chunk)), http)
+        name = f"{tag}-q:{WX.digest(chunk + [SEL])}"  # query never reads an older one's cached result
+        rows += WX.sparql(name, "SELECT " + SEL % ("VALUES ?w { %s }" % " ".join(f"wd:{x}" for x in chunk)), http)
         inputs.append(f"wdq:{name}")
     items = {}
     for r in rows:
         qid = r["w"].rsplit("/", 1)[-1]
         it = items.setdefault(qid, {"qid": qid, "ol": set(), "titles": set(), "label": None, "years": set(),
-                                    "langs": set(), "part_of": set(), "edition_of": set()})
+                                    "langs": set(), "part_of": set(), "edition_of": set(), "inst": set(),
+                                    "isbn": False, "authors": set(), "links": 0})
         if r.get("ol"):
             it["ol"].add(r["ol"])
         if r.get("title"):
@@ -160,45 +171,182 @@ def wikidata(works, http):
             y = WX.W.year(r["date"].lstrip("+"))
             if y:
                 it["years"].add(y)
-        if r.get("lang"):
-            it["langs"].add(r["lang"].rsplit("/", 1)[-1])
-        if r.get("partof"):
-            it["part_of"].add(r["partof"].rsplit("/", 1)[-1])
-        if r.get("editionof"):
-            it["edition_of"].add(r["editionof"].rsplit("/", 1)[-1])
-    latest = {d["identifier"]: d["response"] for d in q(
-        "SELECT RAW d FROM booklist.vault.response AS d USE KEYS $k", {"k": [f"latest:{i}" for i in inputs]})}
-    keys = sorted(latest.values())
+        for f, k in (("lang", "langs"), ("partof", "part_of"), ("editionof", "edition_of"), ("inst", "inst"),
+                     ("author", "authors")):
+            if r.get(f):
+                it[k].add(r[f].rsplit("/", 1)[-1])
+        if r.get("isbn"):
+            it["isbn"] = True
+        if r.get("links"):
+            it["links"] = max(it["links"], int(r["links"]))
+    return items, inputs
+
+
+def strict_title(a, b):
+    """Equal titles, ignoring case, punctuation and a leading article; a subtitle may be missing on one side
+    (the loose matching in work_xref takes "Harry Potter: A Magical Year" for any Harry Potter)."""
+    def norm(t):
+        t = re.sub(r"[^a-z0-9 ]", "", re.sub(r"&", "and", html.unescape(str(t or "")).lower().replace("’", "'")
+                                              .replace("'", "")))
+        return re.sub(r"^(the|a|an) ", "", " ".join(t.split()))
+    if not a or not b:
+        return False
+    full = {norm(a), norm(b)}
+    if len(full) == 1:
+        return True
+    short = lambda t: norm(re.split(r"[:(]", str(t))[0])
+    return norm(a) == short(b) or short(a) == norm(b)
+
+
+def is_edition(it):
+    return bool(it["edition_of"] or it["inst"] & EDITION_CLASSES or it["isbn"])
+
+
+def author_qids(works):
+    aids = sorted({w["author_id"] for w in works if w.get("author_id")})
+    out = {}
+    for n in range(0, len(aids), 500):
+        for r in q("SELECT d.author_id, d.source_id FROM booklist.core.author_ids AS d "
+                   "WHERE d.source = 'wikidata' AND d.author_id IN $a", {"a": aids[n:n + 500]}):
+            if re.fullmatch(r"Q\d+", str(r["source_id"])):
+                out.setdefault(r["author_id"], set()).add(r["source_id"])
+    return out
+
+
+def author_facts(qids, http):
+    """{author QID: {"born": year, "died": year, "works": [(work QID, English label, sitelinks)]}}
+    (works: not editions or articles)."""
+    out, inputs = {}, []
+    qids = sorted(set(qids))
+    for n in range(0, len(qids), 50):
+        chunk = qids[n:n + 50]
+        query = """SELECT ?a ?born ?died ?w ?label ?links WHERE { VALUES ?a { %s }
+  OPTIONAL { ?a wdt:P569 ?born } OPTIONAL { ?a wdt:P570 ?died }
+  OPTIONAL { ?w wdt:P50 ?a . ?w rdfs:label ?label FILTER(LANG(?label) = "en") ?w wikibase:sitelinks ?links
+             FILTER NOT EXISTS { ?w wdt:P629 ?x } FILTER NOT EXISTS { ?w wdt:P31 wd:Q3331189 }
+             FILTER NOT EXISTS { ?w wdt:P31 wd:Q13442814 } FILTER NOT EXISTS { ?w wdt:P212 ?i } } }"""
+        name = f"bv-authors:{WX.digest(chunk + [query])}"  # the query text is part of the name
+        rows = WX.sparql(name, query % " ".join(f"wd:{x}" for x in chunk), http)
+        inputs.append(f"wdq:{name}")
+        for r in rows:
+            a = out.setdefault(r["a"].rsplit("/", 1)[-1], {"born": None, "died": None, "works": set()})
+            if r.get("died") and r["died"][:1] in "+0123456789":
+                y = WX.W.year(r["died"].lstrip("+"))
+                a["died"] = max(y, a["died"] or y) if y else a["died"]
+            if r.get("born") and r["born"][:1] in "+0123456789":
+                y = WX.W.year(r["born"].lstrip("+"))
+                a["born"] = min(y, a["born"] or y) if y else a["born"]
+            if r.get("w"):
+                a["works"].add((r["w"].rsplit("/", 1)[-1], r["label"], int(r.get("links") or 0)))
+    return out, inputs
+
+
+def wikidata(works, http):
+    """{work_id: (work item or None, why, input keys, (author's birth year, death year))}.
+
+    The item: the one our work is linked to (vault.represents), else the hub's Wikidata ID, else the one
+    item with its Open Library ID (P648). An edition item (P629 edition of, an instance of edition, or
+    an ISBN) is not the work: follow its P629 to the work. With no work item that way, the one work by
+    the author (P50) with our title. A work item counts only if one of its titles matches ours."""
+    linked = {}
+    for r in q("SELECT r.hub, r.identifier FROM booklist.vault.represents AS r "
+               "WHERE r.hub LIKE 'work:%' AND r.identifier LIKE 'wikidata:%'"):
+        linked[r["hub"][5:]] = r["identifier"][9:]
+    ols = {w["ids"]["openlibrary"] for w in works if (w.get("ids") or {}).get("openlibrary")}
+    qids = {w["ids"]["wikidata"] for w in works
+            if re.fullmatch(r"Q\d+", str((w.get("ids") or {}).get("wikidata") or ""))} | set(linked.values())
+    items, inputs = wd_items(http, ols, qids)
+    aq = author_qids(works)
+    facts, more = author_facts({x for s in aq.values() for x in s}, http)
+    inputs += more
     by_ol = {}
     for it in items.values():
         for o in it["ol"]:
             by_ol.setdefault(o, []).append(it)
+
+    def first(w):
+        """(item, why) before following editions, or (None, why)."""
+        ids = w.get("ids") or {}
+        if linked.get(w["id"]) in items:
+            return items[linked[w["id"]]], "the Wikidata item our work is linked to (vault.represents)"
+        if ids.get("wikidata") in items:
+            return items[ids["wikidata"]], "the hub's Wikidata ID"
+        cands = by_ol.get(ids.get("openlibrary"), [])
+        works_ = [c for c in cands if not is_edition(c)]
+        cq = {c["qid"] for c in works_}
+        works_ = [c for c in works_ if not (c["part_of"] & cq)]
+        if len(works_) == 1:
+            return works_[0], "the one Wikidata work item with its Open Library ID (P648)"
+        if len(works_) > 1:
+            return None, f"{len(works_)} Wikidata work items share its Open Library ID"
+        if cands:
+            if len(cands) == 1:
+                ed_p648[w["id"]] = (cands[0]["qid"], ids.get("openlibrary"))
+            return cands[0], "an edition item with its Open Library ID (P648)"
+        return None, "no Wikidata item has its Open Library ID"
+
+    def titled(it, w):
+        names = [x for x in [it["label"], *sorted(it["titles"])] if x]
+        return not names or any(WX.same_title(n, w.get("title")) for n in names)
+
+    plan, need, ed_p648 = {}, set(), {}
+    for w in works:
+        it, why = first(w)
+        if it and is_edition(it):
+            tgt = sorted(it["edition_of"])
+            why = f"{it['qid']} is an edition" + (f"; its work (P629) {tgt[0]}" if len(tgt) == 1 else "")
+            it = None
+            if len(tgt) == 1:
+                plan[w["id"]] = ("follow", tgt[0], why)
+                need.add(tgt[0])
+                continue
+        if it and titled(it, w):
+            plan[w["id"]] = ("ok", it["qid"], why)
+            continue
+        if it:
+            why = f"Wikidata {it['qid']} ({why}) has another title"
+        found = {(x, n) for a in aq.get(w.get("author_id"), ()) for x, lab, n in (facts.get(a) or {}).get("works", ())
+                 if strict_title(lab, w.get("title"))}
+        hits = sorted({x for x, _ in found})
+        if len(hits) > 1:  # several items with our title: the work is the one with most Wikipedia articles,
+            ranked = sorted(found, key=lambda f: -f[1])  # if it has at least 5 and more than all others together
+            if ranked[0][1] >= 5 and ranked[0][1] > sum(n for _, n in ranked[1:]):
+                hits = [ranked[0][0]]
+                why += f"; of {len(found)} items by the author with our title, the one with most Wikipedia articles"
+        if len(hits) == 1:
+            plan[w["id"]] = ("author", hits[0], f"{why}; the one work by the author (P50) with our title")
+            need.add(hits[0])
+        else:
+            plan[w["id"]] = ("none", None, why + (f"; {len(hits)} works by the author have our title" if hits else ""))
+    if need - set(items):
+        extra, more = wd_items(http, qids=need - set(items), tag="bv-works-follow")
+        items.update(extra)
+        inputs += more
+    latest = {d["identifier"]: d["response"] for d in q(
+        "SELECT RAW d FROM booklist.vault.response AS d USE KEYS $k", {"k": [f"latest:{i}" for i in inputs]})}
+    keys = sorted(latest.values())
+    # an author's life dates count only if the author's Wikidata link is corroborated: one of their works
+    # resolves to an item that names that author (P50); a wrong person's dates would reject good years
+    corroborated = set()
+    for w in works:
+        it = items.get(plan[w["id"]][1]) if plan[w["id"]][1] else None
+        if it and it["authors"] & aq.get(w.get("author_id"), set()):
+            corroborated.add(w.get("author_id"))
     out = {}
     for w in works:
-        ids = w.get("ids") or {}
-        rep = linked.get(w["id"])
-        if rep and rep in items:
-            it, why = items[rep], "the Wikidata item our work is linked to (vault.represents)"
-        elif ids.get("wikidata") in items:
-            it, why = items[ids["wikidata"]], "the hub's Wikidata ID"
-        else:
-            cands = [it for it in by_ol.get(ids.get("openlibrary"), []) if not it["edition_of"]]
-            cq = {it["qid"] for it in cands}
-            cands = [it for it in cands if not (it["part_of"] & cq)]
-            if len(cands) > 1:
-                out[w["id"]] = (None, f"{len(cands)} Wikidata items share its Open Library ID: "
-                                      f"{', '.join(sorted(c['qid'] for c in cands))}", keys)
-                continue
-            if not cands:
-                out[w["id"]] = (None, "no Wikidata work item has its Open Library ID", keys)
-                continue
-            it, why = cands[0], "the one Wikidata work item with its Open Library ID (P648)"
-        names = [x for x in [it["label"], *sorted(it["titles"])] if x]
-        if names and not any(WX.same_title(n, w.get("title")) for n in names):
-            # a wrong link on Wikidata's side (a story, a translation): don't take its values
-            out[w["id"]] = (None, f"Wikidata {it['qid']} ({why}) has another title: \"{names[0]}\"", keys)
-            continue
-        out[w["id"]] = (it, why, keys)
+        kind, qid, why = plan[w["id"]]
+        life = aq.get(w.get("author_id"), ()) if w.get("author_id") in corroborated else ()
+        born = min([facts[a]["born"] for a in life if (facts.get(a) or {}).get("born")] or [None])
+        died = max([facts[a]["died"] for a in life if (facts.get(a) or {}).get("died")] or [None])
+        it = items.get(qid) if qid else None
+        if it and kind == "author" and not any(strict_title(n, w.get("title")) for n in [it["label"], *it["titles"]] if n):
+            it, why = None, f"{why}, whose titles don't match ours exactly"
+        if it and kind != "ok" and (is_edition(it) or not titled(it, w)):
+            it, why = None, f"{why}, which is not a work item with our title"
+        notes = {}
+        if w["id"] in ed_p648 and it and kind == "follow":
+            notes["edition_p648"] = {"edition": ed_p648[w["id"]][0], "ol": ed_p648[w["id"]][1], "work": it["qid"]}
+        out[w["id"]] = (it, why, keys, (born, died), notes)
     return out
 
 
@@ -258,27 +406,56 @@ def title_sat(w, wd):
 
 
 def publication_sat(w, wd, dec):
-    it = wd[0]
-    cands, conflicts = [], []
+    """Decision; else Wikidata's work item; else booklist_v2 (Open Library's first_publish_year, as v2
+    took it). A year before the author turned 10, more than 35 years after the author died, or in
+    the future, is implausible: kept as a candidate, never chosen."""
+    it, (born, died) = wd[0], wd[3]
+    this_year = datetime.now(timezone.utc).year
+
+    def implausible(y):
+        if y and y > this_year:
+            return "in the future"
+        if y and born and y < born + 10:
+            return f"before the author (born {born}) was 10"
+        if y and died and y > died + 35:
+            return f"more than 35 years after the author died ({died})"
+        return None
+
+    cands, excluded = [], []
+    v2_raw = w.get("first_pub_year")
+    wy_raw = min(it["years"]) if it and it["years"] else None
+    agree = bool(v2_raw and wy_raw and abs(v2_raw - wy_raw) <= 1)  # two sources agree: posthumous is real
+
+    def add(rank, key, y, method, source, evidence, reason):
+        bad = implausible(y) if method == "source_selection" else None
+        if bad and agree and bad.startswith("more than 35 years after"):
+            bad = None
+        if bad:
+            excluded.append({"value": y, "source": source, "evidence": evidence, "excluded": bad})
+        else:
+            cands.append((rank, key, y, method, source, evidence, reason))
+
     for d in dec.get("work_year", []):
-        cands.append((0, d["k"], (d.get("data") or {}).get("value"), "manual_decision" if d.get("decided_by") == "owner"
-                      and not str(d.get("rule", "")).startswith(("author_decide", "work_decide")) else "rule_decision",
-                      d["k"], [d["k"]], d.get("reason") or "a decision"))
+        add(0, d["k"], (d.get("data") or {}).get("value"), "manual_decision" if d.get("decided_by") == "owner"
+            and not str(d.get("rule", "")).startswith(("author_decide", "work_decide")) else "rule_decision",
+            d["k"], [d["k"]], d.get("reason") or "a decision")
     v2 = w.get("first_pub_year")
     if w.get("first_pub_year_from"):  # a decision overwrote the v2 value: use what it recorded as "was"
         v2 = next(((d.get("data") or {}).get("was") for d in dec.get("work_year", [])
                    if d["k"] == w["first_pub_year_from"]), None)
-    cands.append((1, "booklist_v2", v2, "source_selection", "booklist_v2", [f"core.works:{w['id']}.first_pub_year"],
-                  "the year the v2 build settled"))
     wy = min(it["years"]) if it and it["years"] else None
     if wy:
-        cands.append((2, f"wikidata:{it['qid']}", wy, "source_selection", "wikidata", [f"wikidata:{it['qid']}"],
-                      "Wikidata's earliest publication date (P577)"))
-    out = {"first_pub_year": pick(cands, "no source gives a first-publication year")}
+        add(1, f"wikidata:{it['qid']}", wy, "source_selection", "wikidata", [f"wikidata:{it['qid']}"],
+            f"the earliest publication date (P577) of the Wikidata work item ({wd[1]})")
+    add(2, "booklist_v2", v2, "source_selection", "booklist_v2", [f"core.works:{w['id']}.first_pub_year"],
+        "the v2 year (Open Library's first_publish_year)" + ("" if it else f"; no Wikidata work item: {wd[1]}"))
+    out = {"first_pub_year": pick(cands, "no plausible first-publication year" if excluded
+                                  else "no source gives a first-publication year")}
+    out["first_pub_year"]["candidates"] += excluded
     chosen = out["first_pub_year"]["value"]
-    if chosen and wy and abs(wy - chosen) > 1 and out["first_pub_year"]["method"] == "source_selection":
-        conflicts.append(f"first_pub_year {chosen} vs Wikidata {wy}")
-    return out, conflicts
+    change = (v2, chosen, out["first_pub_year"]["source"], [e["excluded"] for e in excluded]) \
+        if chosen != v2 and out["first_pub_year"]["method"] in ("source_selection", "none") else None
+    return out, change
 
 
 def form_sat(w, dec, t):
@@ -318,6 +495,33 @@ def language_sat(wd):
 
 
 # ---------------------------------------------------------------- versions
+
+def proposals(works, wd, sats):
+    """Wikidata corrections the rules found: an implausible publication date on a work item, and an Open
+    Library work ID (P648) on an edition item instead of its work. Queued as proposed in ops.upstream."""
+    props = []
+    for w in works:
+        it, notes = wd[w["id"]][0], wd[w["id"]][4]
+        fy = sats["work_publication"][w["id"]][0]["first_pub_year"]
+        for c in fy["candidates"]:
+            if c["source"] == "wikidata" and c.get("excluded") and it:
+                ours = fy["value"]
+                props.append({"k": f"wikidata:fix_date:{it['qid']}", "v": {
+                    "source": "wikidata", "kind": "fix_date", "subject": f"wikidata:{it['qid']}",
+                    "text": f"{it['label'] or w['title']} ({w.get('author')}): publication date (P577) {c['value']} "
+                            f"is {c['excluded']}." + (f" Our first-publication year is {ours}." if ours else ""),
+                    "data": {"item": it["qid"], "p577": c["value"], "ours": ours, "work_id": w["id"],
+                             "rule": "bv_works.publication"}}})
+        e = notes.get("edition_p648")
+        if e:
+            props.append({"k": f"wikidata:move_ol_id:{e['edition']}", "v": {
+                "source": "wikidata", "kind": "move_ol_id", "subject": f"wikidata:{e['edition']}",
+                "text": f"{w['title']} ({w.get('author')}): Open Library work ID {e['ol']} (P648) is on the edition "
+                        f"item {e['edition']}; it belongs on the work item {e['work']} (the edition's P629).",
+                "data": {"item": e["edition"], "ol": e["ol"], "work_item": e["work"], "work_id": w["id"],
+                         "rule": "bv_works.wikidata"}}})
+    return props
+
 
 def hashdiff(rule, version, values):
     material = {k: {f: v[f] for f in ("value", "method", "source", "evidence")} for k, v in sorted(values.items())}
@@ -386,7 +590,7 @@ def mart(works, dry):
     return len(docs)
 
 
-def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False):
+def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False, changes_out=None, propose=False):
     """Recompute the satellites and mart rows for these works. Called by the tools that record
     decisions (form_terms.py, work_decide.py, author_decide.py), so the mart follows at once."""
     say = (lambda *a: None) if quiet else print
@@ -406,7 +610,10 @@ def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False):
         sats["work_title"][w["id"]] = (title_sat(w, x), inputs)
         pub, c = publication_sat(w, x, d)
         sats["work_publication"][w["id"]] = (pub, inputs)
-        conflicts += [f"{w['title']} ({w.get('author')}): {s}" for s in c]
+        if c:
+            conflicts.append({"work_id": w["id"], "title": w["title"], "author": w.get("author"), "v2": c[0],
+                              "now": c[1], "source": c[2], "excluded": c[3],
+                              "item": x[0]["qid"] if x[0] else None, "why": x[1]})
         sats["work_form"][w["id"]] = (form_sat(w, d, t), [])
         sats["work_language"][w["id"]] = (language_sat(x), inputs)
         for s in sats.values():
@@ -416,9 +623,17 @@ def refresh(all_=False, author=None, work_ids=None, dry=False, quiet=False):
     with_wd = sum(1 for x in wd.values() if x[0])
     say(f"{len(works)} works; Wikidata item for {with_wd}")
     say("absent (null with a reason):", ", ".join(f"{k} {n}" for k, n in sorted(absent.items())))
-    say(f"year conflicts kept as candidates: {len(conflicts)}")
-    for c in conflicts[:15]:
-        say(f"  {c}")
+    say(f"first_pub_year differs from v2: {len(conflicts)}")
+    if changes_out:
+        Path(changes_out).write_text(json.dumps(conflicts, indent=1, ensure_ascii=False))
+    if propose:
+        props = proposals(works, wd, sats)
+        say(f"Wikidata corrections: {len(props)} ("
+            + ", ".join(f"{k} {n}" for k, n in sorted(__import__('collections').Counter(
+                p['v']['kind'] for p in props).items())) + ")" + (" (dry run: not queued)" if dry else ""))
+        if not dry:
+            import upstream_queue as U
+            U.enqueue(props, by="bv_works")
     versions = write(sats, works, dry)
     rows = mart(works, dry)
     say("versions:", versions)
@@ -432,9 +647,12 @@ def main():
     g.add_argument("--author")
     g.add_argument("--all", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--changes", metavar="FILE", help="write the works whose year differs from v2 (JSON)")
+    ap.add_argument("--propose", action="store_true",
+                    help="queue the Wikidata corrections found (ops.upstream, as proposed: nothing is sent)")
     args = ap.parse_args()
     R.DB["host"] = R.data_api_host()
-    refresh(args.all, args.author, dry=args.dry_run)
+    refresh(args.all, args.author, dry=args.dry_run, changes_out=args.changes, propose=args.propose)
 
 
 if __name__ == "__main__":

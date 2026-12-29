@@ -494,10 +494,15 @@ source, evidence, reason and the candidates considered; a value nothing
 supports is null with a reason. Decisions (`ops.decisions`, with optional
 effective_from/until) outrank every source. Ties break by a stable order.
 
-Rule version 1 is a faithful port of the v2 values: nothing changes without
-a decision, and disagreements (218 Wikidata years more than a year away)
-are kept as candidates and listed. A Wikidata item is trusted only if one
-of its titles matches ours.
+Rule version 1 was a faithful port of the v2 values. Reviewing its 218 year
+conflicts showed the v2 year is Open Library's `first_publish_year`, often
+impossible (1800 for George Eliot), and that many matched Wikidata items
+were editions. Since version 4 the Wikidata work item (editions followed to
+their work, or found by author and exact title) outranks v2, and years the
+author's life rules out are never chosen (see the module docstring). On
+2026-12-29 that changed 576 years: 97 filled, 64 impossible v2 years
+replaced, 407 where the work item differs, 8 left null for review. With
+`--propose` the Wikidata errors found are queued in `ops.upstream`.
 
 `mart.works_current` (one document per work) assembles the hub's identity
 with the current value of each satellite, the source of each and the
