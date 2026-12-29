@@ -34,7 +34,7 @@ capella:
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     # embodiment: work -> edition; authorship: work or edition -> author, as each source says
-    vault: [identifier, response, same_as, represents, golden, embodiment, authorship]
+    vault: [identifier, response, same_as, represents, golden, embodiment, authorship, composition]
   indexes:
     - name: master_v2_by_tab
       keyspace: raw.master_v2
@@ -95,6 +95,9 @@ capella:
     - name: isbn_verdicts_by_author
       keyspace: ops.isbn_verdicts
       definition: CREATE INDEX isbn_verdicts_by_author ON booklist.ops.isbn_verdicts(author_id, verdict)
+    - name: composition_by_work
+      keyspace: vault.composition
+      definition: CREATE INDEX composition_by_work ON booklist.vault.composition(work_id)
     - name: embodiment_by_work
       keyspace: vault.embodiment
       definition: CREATE INDEX embodiment_by_work ON booklist.vault.embodiment(work_id)

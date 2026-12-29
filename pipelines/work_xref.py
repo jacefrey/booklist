@@ -142,7 +142,7 @@ def our_author(name):
     gn = ((a["golden"].get("name") or {}).get("value")) or a["name"]
     a["names"] = [gn, a["name"], *((a["golden"].get("names") or {}).get("value") or [])]
     a["works"] = q("SELECT META(w).id AS id, w.title, w.first_pub_year AS year, w.first_pub_year_from AS year_from, "
-                   "w.form_class AS form, w.ids.openlibrary AS ol, w.seed.ol_first_pub AS ol_search_year "
+                   "w.form_class AS form, w.ids.openlibrary AS ol, w.seed.ol_first_pub AS ol_search_year, w.openlibrary.subjects AS subjects "
                    "FROM booklist.core.works AS w WHERE w.author_id = $id ORDER BY w.first_pub_year, w.title",
                    {"id": a["id"]})
     return a
@@ -221,9 +221,26 @@ def gather(author, args, fetcher, http, stats):
         w["wd_title_editions"] = [i for i, p in w["wd_rec"].items() if p["edition_of"] or "Q3331189" in p["instance_of"]]
         for i in w["wd_title_editions"]:
             w["wd_rec"].pop(i)
+        # a title match can also be a part of a collection that matched too (a collection's title
+        # story or novella): the collection is our work, the part one of its contents
+        cands = set(w["wd_rec"])
+        w["wd_title_parts"] = [i for i, p in w["wd_rec"].items()
+                               if set(p["part_of"]) & cands or any(i in q["parts"] for q in w["wd_rec"].values())]
+        for i in w["wd_title_parts"]:
+            w["wd_rec"].pop(i)
         w["wd"] = list(w["wd_rec"])
         if not w["wd"]:
             w["wd_via"] = None
+    # the contents of collections: each part, with its own form
+    parts = sorted({x for w in works for p in w["wd_rec"].values() for x in p["parts"]})
+    recs.update(AX.load_records(parts, fetcher, args.max_age_days, stats, src=W))
+    for w in works:
+        w["parts"] = []
+        for p in w["wd_rec"].values():
+            for x in p["parts"]:
+                r = W.parse_wd_work((recs.get(x) or {}).get("body"), x.split(":", 1)[1])
+                w["parts"].append({"id": x, "title": r["title"], "form": r["form"], "year": r["year"],
+                                   "ol": [l["to"] for l in r["links"] if l["to"].startswith("openlibrary:")]})
     # other Open Library work records Wikidata links for the same book: duplicates?
     other_w = sorted({l["to"] for w in works for p in w["wd_rec"].values() for l in p["links"]
                       if l["to"].startswith("openlibrary:") and l["to"].endswith("W")
@@ -252,7 +269,8 @@ def gather(author, args, fetcher, http, stats):
     author["other_ol"] = {a: (V.parse_openlibrary(r["body"]) if r["status"] == 200 else V.empty())
                           for a, r in other_recs.items()}
     qids = {x for w in works for p in w["wd_rec"].values()
-            for x in p["form"] + p["genre"] + p["language"] + p["country"] + p["series"]}
+            for x in p["form"] + p["genre"] + p["language"] + p["country"] + p["series"] + p["awards"]}
+    qids |= {x for w in works for p in w["parts"] for x in p["form"]}
     qids |= {x for w in works for e in w["wd_editions"] for x in e["publisher"] + e["language"]}
     qids |= {a.split(":", 1)[1] for w in works for p in w["wd_rec"].values() for a in p["authors"]}
     author["labels"] = labels(qids, http, args.max_age_days)
@@ -513,7 +531,7 @@ def work_findings(author, w, g, rows):
 def save(author, works):
     t = now()
     recs = author["recs"]
-    same, emb, auth, reps, gold, idents = [], [], [], [], [], set()
+    same, emb, auth, reps, gold, comp, idents = [], [], [], [], [], [], set()
     for w in works:
         wk = f"openlibrary:{w['ol']}"
         resp = (recs.get(wk) or {}).get("response")
@@ -546,7 +564,18 @@ def save(author, works):
                      "ids": {"openlibrary": [wk], "wikidata": w["wd"]},
                      "editions": {"openlibrary": len(w["editions"]), "wikidata": len(w["wd_editions"]),
                                   "isbns": len({i for e in w["rows"] for i in e["isbn"]})},
+                     "parts": [{"id": x["id"], "title": x["title"], "form": [lab(author, f) for f in x["form"]],
+                                "year": x["year"]} for x in w["parts"]],
                      "findings": w["findings"], "built_at": t}})
+        if len(w["wd"]) == 1:  # our work is that Wikidata item
+            reps.append({"k": f"represents:work:{w['id']}|{w['wd'][0]}", "v": {
+                "type": "represents", "hub": f"work:{w['id']}", "identifier": w["wd"][0],
+                "from": "work_xref", "via": w["wd_via"], "built_at": t}})
+        for i, p in w["wd_rec"].items():
+            for x in p["parts"]:
+                comp.append({"k": f"composition:work:{w['id']}>{x}", "v": {
+                    "type": "composition", "work_id": f"work:{w['id']}", "part_id": x, "source": "wikidata",
+                    "via": i, "property": "P527", "response": (recs.get(i) or {}).get("response"), "asserted_at": t}})
     for i, x in author["isbn"].items():
         for s in ("isbndb", "lccat"):
             for n in (x.get(s) or {}).get("author_names") or []:
@@ -559,9 +588,10 @@ def save(author, works):
             "authorship": [{"k": f"authorship:{f}>{a}", "v": {"type": "authorship", "kind": k, "from_id": f,
                                                               "author_id": a, "source": s, "response": r,
                                                               "asserted_at": t}} for k, f, a, s, r in auth],
-            "represents": reps, "golden": gold}
+            "represents": reps, "golden": gold, "composition": comp}
     for d in docs["same_as"] + docs["embodiment"]:
         idents |= {d["v"].get("from_id") or d["v"].get("work_id"), d["v"].get("to_id") or d["v"].get("edition_id")}
+    idents |= {d["v"]["part_id"] for d in comp}
     docs["identifier"] = [{"k": i, "v": {"type": "identifier", "scheme": i.split(":", 1)[0], "value": i.split(":", 1)[1],
                                          "page": W.page(*i.split(":", 1))}} for i in sorted(x for x in idents if x)]
     for coll, ds in docs.items():
@@ -727,6 +757,13 @@ def render_work(author, w):
                           f'<table><thead><tr>{head3}</tr></thead><tbody>{"".join(rows3)}</tbody></table></div></details>')
     m3 = "".join(blocks) or "<p class='desc'>No ISBNs.</p>"
     notes = "".join(f"<li>{esc(f['text'])}</li>" for f in w["findings"]) or "<li>No disagreements found.</li>"
+    contents = ""
+    if w.get("parts"):
+        items = "".join(f"<li>{a_link(x['id'], x['title'] or x['id'])} · "
+                        f"{esc(', '.join(lab(author, f) for f in x['form']) or 'form not given')}"
+                        f"{' · ' + str(x['year']) if x.get('year') else ''}</li>" for x in w["parts"])
+        contents = (f'<h3>Contents <span class="more">(a collection: each part is a work with its own form; '
+                    f'from Wikidata "has part")</span></h3><ul class="notes">{items}</ul>')
     hub_note = ""
     if w.get("hubs") is not None:
         m2, m3, n_ed, n_rec = hub_matrices(author, w)
@@ -734,7 +771,7 @@ def render_work(author, w):
     return f"""
 <section class="author" id="w-{esc(w['id'])}">
   <h2>{esc(g['title'][0] or w['title'])} <span class="life">{esc(g['year'][0] or '')}</span></h2>
-  <h3>1 · Work × source</h3>{m1}
+  {contents}<h3>1 · Work × source</h3>{m1}
   <h3>What the records disagree on</h3><ul class="notes">{notes}</ul>
   <h3>2 · Work × edition <span class="more">({esc(hub_note) if hub_note else str(len(w['rows'])) + ' editions'};
   golden values, with the source each came from)</span></h3>{m2}

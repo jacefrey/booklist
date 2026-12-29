@@ -427,3 +427,26 @@ Danticat: 3 disputes; the Crockett ISBN is Open Library's error (bookseller
 import, page count). Roth: 17; the Hatter Fox clash is an invalid ISBN-10
 on two Open Library records, and 3 invalid check digits were found in all.
 
+### Collections and their parts; work decisions (2026-12-29)
+
+A collection is one work whose parts are works of their own, each with its
+own form (Goodbye, Columbus: the 1959 collection, containing the novella
+"Goodbye, Columbus" and five short stories). `work_xref.py` now:
+- drops a title-matched Wikidata item that is a part of another matched
+  item (its P361, or the other's P527), so the collection, not its title
+  novella, is our work;
+- saves the collection's parts from Wikidata "has part" (P527) in
+  `vault.composition` (work hub → part item) and in the golden work record,
+  and lists them as Contents on the works page;
+- records `represents` from our work to its Wikidata item when there is
+  exactly one.
+Awards stay on the collection, the work our lists name.
+
+`work_decide.py --author NAME` turns work findings into decisions: a work we
+class as a novel whose Wikidata item is a short story collection (with
+parts, or Open Library subjects saying short stories) becomes
+`work_form = stories`. The `apply_decisions` flow's new `work_forms` step
+writes it to `core.works.form_class`, with `form_class_from` naming the
+decision. A story cycle Wikidata calls a novel (The Dew Breaker) stays open:
+that is our call.
+

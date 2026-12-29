@@ -305,6 +305,9 @@ def parse_wd_work(body, qid):
     a["description"] = ((e.get("descriptions") or {}).get("en") or {}).get("value")
     a["instance_of"] = wd_values(cl, "P31")
     a["edition_of"] = [f"wikidata:{x}" for x in wd_values(cl, "P629")]
+    a["parts"] = [f"wikidata:{x}" for x in wd_values(cl, "P527")]      # has part (a collection's contents)
+    a["part_of"] = [f"wikidata:{x}" for x in wd_values(cl, "P361")]    # part of
+    a["awards"] = wd_values(cl, "P166")
     for p, scheme in WD_WORK_IDS.items():
         for v in wd_values(cl, p):
             link(a, scheme, v, p)
