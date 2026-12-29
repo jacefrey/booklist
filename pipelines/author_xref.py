@@ -22,13 +22,10 @@ The database is reached through the Capella Data API (see run_flow.py).
 Design: docs/architecture/2026-12-29-api-vault.md.
 """
 import argparse
-import hashlib
 import html
-import json
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -38,6 +35,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "windmill"))
 sys.path.insert(0, str(HERE))
+from f.booklist import booklist_common as C  # noqa: E402
 from f.booklist import name_match as NM  # noqa: E402
 from f.booklist import vault_sources as V  # noqa: E402
 import run_flow as R  # noqa: E402
@@ -45,8 +43,7 @@ import run_flow as R  # noqa: E402
 VAULT = "booklist.vault"
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+now = C.now
 
 
 def q(statement, params=None):
@@ -104,22 +101,16 @@ def policy():
     return c.get("default") or {}, c.get("endpoints") or {}
 
 
-def fresh(latest, ep, max_age_days):
-    if not latest or not latest.get("checked_at") or latest.get("status") not in (200, 404):
-        # a server error or a failed request is never an answer worth keeping
-        return False
+def rule(ep):
     default, eps = policy()
-    rule = {**default, **eps.get(ep, {})}
-    days = rule["max_age_days"] if latest.get("status") == 200 else rule["not_found_days"]
-    if max_age_days is not None:
-        days = max_age_days
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(latest["checked_at"])
-    return age <= timedelta(days=days)
+    return {**default, **eps.get(ep, {})}
 
 
-def content_hash(status, body):
-    raw = body if isinstance(body, str) else json.dumps(body, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha1(f"{status}\n{raw}".encode()).hexdigest()[:16]
+def fresh(latest, ep, max_age_days):
+    return C.fresh(latest, rule(ep), max_age_days)
+
+
+content_hash = C.content_hash
 
 
 def load_records(idents, fetcher, max_age_days, stats, src=None):
@@ -192,7 +183,7 @@ def find_author(name):
 
 
 # Decisions made by rules, not by the owner (bv_works ranks the owner's own above these).
-AUTO_RULES = ("author_decide.", "work_decide.form_", "form_terms.wikidata")
+AUTO_RULES = C.AUTO_RULES
 
 
 def save_decisions(docs):

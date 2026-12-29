@@ -1,6 +1,7 @@
 """Run a Windmill flow from windmill/ outside Windmill, for bootstrapping.
 
-Python steps run here, by importing the script and calling main(); this is
+Python steps run here, by importing the script and calling main() (a step
+given the Capella resource gets this run's query function instead); this is
 where the slow work against outside APIs happens, without using Windmill
 executions. Steps that call f/booklist/capella_query go to the cluster's
 Data API (HTTPS; config.yaml `data_api`), logged in by this session's
@@ -35,6 +36,7 @@ CFG = yaml.safe_load((HERE / "config.yaml").read_text())
 ROOT = HERE / CFG["windmill"]["source_dir"]
 WM = f"https://app.windmill.dev/api/w/{CFG['windmill']['workspace']}"
 CAPELLA_QUERY = "f/booklist/capella_query"
+CAPELLA_RESOURCE = "f/booklist/capella"
 SPLIT = ("docs", "links", "keys")  # long lists go in batches (Windmill caps results at 2 MB)
 BATCH = 1000
 
@@ -62,6 +64,9 @@ def inputs(transforms, ctx, remote):
             if isinstance(v, str) and v.startswith("$var:") and not remote:
                 path = v[len("$var:"):]
                 v = "proxy-injected" if path in SECRETS else variable(path)
+            elif v == "$res:" + CAPELLA_RESOURCE and not remote:
+                # a Python step that queries the cluster itself: here it gets this run's query function
+                v = {"query": lambda statement, params=None: capella({"statement": statement, "params": params})}
             args[name] = v
         else:
             args[name] = js(t["expr"], ctx)

@@ -482,14 +482,33 @@ calls short story collections (22 at the first run).
 
 ```sh
 python pipelines/bv_works.py --all [--dry-run]
+python pipelines/run_flow.py f/booklist/apply_decisions   # same refresh, as its last step
 ```
+
+The rules live in `windmill/f/booklist/bv_works.py`; `pipelines/bv_works.py`
+is its command line and the `refresh()` the decision tools call. The
+`apply_decisions` flow ends with a `refresh_works` step that runs it on every
+work (or the flow's `work_ids`), so `master_v2_build_core`, `author_master`
+and `author_crosswalk`, which end with `apply_decisions`, leave the mart in
+step with the rebuilt hubs. Unchanged works add no version (about 30 seconds
+for 4,165 works with the Wikidata answers cached). In Windmill the step
+connects with the `f/booklist/capella` resource; under `run_flow.py` it is
+given the run's Data API query function instead. Helpers it shares with the
+command-line tools (title matching, the Wikidata query cache) are in
+`windmill/f/booklist/booklist_common.py`.
+
+A Wikidata item already linked to a work (by its Open Library ID, or by us)
+counts if one of its titles is related to ours: the same title, one inside the
+other as whole words ("Pinocchio", "The Adventures of Pinocchio"), or a
+letter or two apart (our "Tokias" for "Toklas"). Finding a work by its
+author's titles needs an exact title.
 
 The work hub (`core.works`) is identity: our UUID and business keys. What we
 conclude about a work lives in computed satellites attached to it, one per
 rule family: `bv.work_title` (display and original title), `bv.work_publication`
 (first-publication year), `bv.work_form` (form class and form terms),
 `bv.work_language` (original language). Each keeps insert-only versions
-(`v:<work_id>:<hashdiff>`, linked to the previous one) and a `cur:<work_id>`
+(`v:<work_id>:<load time>:<hashdiff>`, linked to the previous one) and a `cur:<work_id>`
 pointer. A version is added only when a value, its method, its evidence or
 the rule version changes; a rerun adds nothing. Every value records its
 method (source selection, standardisation, manual or rule decision, none),

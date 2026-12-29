@@ -8,8 +8,9 @@ description: >-
   Relinks authors' identifiers and works' Open Library IDs (a hub's business
   key, so a rebuild from master_v2 never undoes it), marks other identities (pen names) and adds
   missing identifiers, from accepted decisions. Decisions about works (year,
-  form, form terms) are not written to the hub: bv_works.py turns them into
-  the works' computed satellites and mart.works_current.
+  form, form terms) are not written to the hub: the last step (bv_works)
+  turns them, and the rebuilt hubs, into the works' computed satellites and
+  mart.works_current.
 value:
   modules:
     - id: relink_openlibrary
@@ -152,8 +153,32 @@ value:
               ON KEY s.k
               WHEN MATCHED THEN UPDATE SET x.`role` = "other_identity", x.identity_name = s.name, x.decision = s.dk
 
+    - id: refresh_works
+      summary: Recompute the works' computed satellites and mart.works_current (only changes add versions)
+      value:
+        type: script
+        path: f/booklist/bv_works
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          cache_policy:
+            type: static
+            value: $var:f/booklist/cache_policy
+          work_ids:
+            type: javascript
+            expr: flow_input.work_ids ?? null
+          dry_run:
+            type: static
+            value: false
+
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
-  properties: {}
+  properties:
+    work_ids:
+      type: array
+      items: {type: string}
+      description: Refresh only these works (with their authors' other works); empty means every work.
+      default: []

@@ -347,6 +347,17 @@ def contains(stored, ours):
     return stored == ours
 
 
+def script_summary(content):
+    """The script's first line of description: after a leading `# requirements:` block, without
+    comment marks or docstring quotes."""
+    lines = content.splitlines()
+    if lines and lines[0].replace(" ", "").lower() == "#requirements:":
+        lines = lines[1:]
+        while lines and lines[0].startswith("#") and lines[0].lstrip("# ").strip() and " " not in lines[0].lstrip("# ").strip():
+            lines = lines[1:]  # the pinned packages, one per line
+    return (lines[0] if lines else "").lstrip("# ").strip().strip('"').strip()
+
+
 def windmill_code(cfg, wm):
     # Unchanged scripts and flows are skipped: each deploy starts a Windmill
     # dependency job, which counts against the execution limit.
@@ -356,7 +367,7 @@ def windmill_code(cfg, wm):
     for f in sorted(root.rglob("*.py")):
         path = f.relative_to(root).with_suffix("").as_posix()
         content = f.read_text()
-        summary = content.splitlines()[0].lstrip("# ").strip()
+        summary = script_summary(content)
         if wm.exists(f"/scripts/exists/p/{path}"):
             cur = wm.api.get(f"{wm.w}/scripts/get/p/{path}") or {}
             if cur.get("content") == content and cur.get("summary") == summary:

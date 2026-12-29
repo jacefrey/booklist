@@ -25,20 +25,16 @@ satellite (insert-only when it changes). The script also writes:
 - vault.golden: work:<work_id>, with the findings.
 """
 import argparse
-import hashlib
-import html
-import json
 import re
 import sys
-import time
 from pathlib import Path
-from urllib.parse import quote
 
 import requests
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "windmill"))
 sys.path.insert(0, str(HERE))
+from f.booklist import booklist_common as C  # noqa: E402
 from f.booklist import name_match as NM  # noqa: E402
 from f.booklist import vault_sources as V  # noqa: E402
 from f.booklist import work_sources as W  # noqa: E402
@@ -57,54 +53,17 @@ PLACEHOLDER = re.compile(r"^(n/?a|unknown|anonymous \(publisher\)|various|variou
 # Wikidata forms that match ours (core.works.form_class).
 FORMS = {"novel": {"Q8261", "Q7725634", "Q1318295", "Q571", "Q47461344"},
          "stories": {"Q1279564", "Q49084", "Q7725634", "Q571", "Q47461344", "Q115027434"}}
-LANG = {"eng": "en", "en": "en", "english": "en", "Q1860": "en", "fre": "fr", "fr": "fr", "french": "fr",
-        "Q150": "fr", "fra": "fr", "hat": "ht", "ht": "ht", "Q33491": "ht", "spa": "es", "es": "es", "spanish": "es",
-        "Q1321": "es", "deu": "de", "ger": "de", "de": "de", "Q188": "de", "ita": "it", "it": "it", "Q652": "it",
-        "por": "pt", "pt": "pt", "Q5146": "pt", "dut": "nl", "nl": "nl", "Q7411": "nl", "jpn": "ja", "Q5287": "ja",
-        "swe": "sv", "Q9027": "sv", "nor": "no", "nob": "no", "nno": "no", "Q9043": "no", "dan": "da", "Q9035": "da", "kor": "ko", "Q9176": "ko",
-        "chi": "zh", "Q7850": "zh", "heb": "he", "Q9288": "he", "pol": "pl", "Q809": "pl", "tur": "tr", "Q256": "tr"}
-
-
-def lang(x):
-    return LANG.get(str(x or "").strip().lower()) or LANG.get(str(x or "").strip()) or (str(x).lower() if x else None)
+LANG, lang = C.LANG, C.lang
 
 
 # ---------------------------------------------------------------- Wikidata queries, kept in the vault
 
 def sparql(name, query, http, max_age_days=None):
     """A Wikidata query result, stored as a response satellite under wdq:<name>."""
-    ident = f"wdq:{name}"
-    latest = q(f"SELECT RAW d FROM {VAULT}.response AS d USE KEYS $k", {"k": [f"latest:{ident}"]})
-    if latest and AX.fresh(latest[0], "wdq:sparql", max_age_days):
-        b = q(f"SELECT RAW d.body FROM {VAULT}.response AS d USE KEYS $k", {"k": [latest[0]["response"]]})
-        if b:
-            return b[0]
-    r = None
-    for attempt in range(4):
-        try:
-            r = http.post(WDQ, data={"query": query}, timeout=120)
-        except requests.RequestException:  # a dropped connection: wait and retry
-            time.sleep(10 * (attempt + 1))
-            continue
-        if r.status_code == 200:
-            break
-        time.sleep(10 * (attempt + 1))
-    if r is None:
-        raise RuntimeError(f"Wikidata query {name} failed")
-    r.raise_for_status()
-    body = [{k: v["value"] for k, v in row.items()} for row in r.json()["results"]["bindings"]]
-    rk, t = f"resp:{ident}:{AX.content_hash(200, body)}", now()
-    q(f"UPSERT INTO {VAULT}.response (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": [
-        {"k": rk, "v": {"type": "response", "identifier": ident, "scheme": "wdq", "endpoint": "wdq:sparql",
-                        "url": WDQ + "?query=" + quote(query), "status": 200, "fetched_at": t, "body": body}},
-        {"k": f"latest:{ident}", "v": {"type": "latest", "identifier": ident, "response": rk, "status": 200,
-                                       "checked_at": t, "changed_at": t}}]})
-    time.sleep(1)
-    return body
+    return C.sparql(q, name, query, http, AX.rule("wdq:sparql"), max_age_days)
 
 
-def digest(items):
-    return hashlib.sha1(json.dumps(sorted(items)).encode()).hexdigest()[:12]
+digest = C.digest
 
 
 def wd_by_ol(ol_ids, http, max_age):
@@ -173,37 +132,7 @@ def credits_ours(author, ident=None, name=None):
 
 # ---------------------------------------------------------------- comparing values
 
-def same_title(a, b):
-    """Titles match after case, accents, punctuation, spacing and subtitles are set aside."""
-    if not a or not b:
-        return None
-
-    def forms(t):
-        t = html.unescape(str(t))
-        out = [NM.norm_title(t), NM.norm_title(re.split(r"\s*(?::|\(|\[|\s[-\u2013\u2014]\s)", t)[0])]  # main title
-        m = re.match(r"(.+?[.!?])\s", t + " ")
-        if m and not ABBREV.search(m.group(1)) and len(m.group(1).split()) >= 2:
-            out.append(NM.norm_title(m.group(1)))  # a first sentence, not "Mrs." or "Dr."
-        return {x for x in out if x}
-
-    xs, ys = forms(a), forms(b)
-    if not xs or not ys:
-        return None  # a title in a script we can't compare
-    for x in xs:
-        for y in ys:
-            if x == y or x.replace(" ", "") == y.replace(" ", ""):
-                return True
-            short, long_ = sorted((x, y), key=len)
-            # a subtitle run on without punctuation ("Portnoy's Complaint Special Archive Edition"), or
-            # "Goodbye, Columbus and Five Short Stories": the shorter title starts the longer at a word
-            # boundary and has two significant words, so "Night" is not "Nightwood" or "Night Train"
-            words = [t for t in short.split() if t not in ("the", "a", "an")]
-            if len(words) >= 2 and len(short) >= 8 and long_.startswith(short + " "):
-                return True
-    return False
-
-
-ABBREV = re.compile(r"(?:^|\s)(mr|mrs|ms|dr|st|jr|sr|no|vol|pt|ch|[a-z])\.$", re.I)
+same_title = C.same_title
 
 
 def norm_pub(p):
