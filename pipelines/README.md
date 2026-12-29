@@ -23,6 +23,8 @@ so it also works with Windmill's `wmill sync` command.
 | `windmill/f/booklist/openlibrary_fetch_works.flow/` | Fetch a batch, store the responses in `raw.openlibrary`, rebuild their `core.works` documents, queue redirects and 404s in `ops.review_queue`. Each Capella step is one statement for the whole batch. |
 | `windmill/f/booklist/master_v2_build_core.flow/` | Builds `core.works`, `core.lists`, `core.appearances` and `core.aliases` from the Master v2 rows in `raw.master_v2`, and queues its unconfirmed matches in `ops.review_queue` (keeping any decision already recorded). |
 | `windmill/f/booklist/isbn_resolve.flow/` | For review items without a decision or proposal: searches ISBNdb by title and author (`isbndb_search.py`), looks the matching ISBNs up in Open Library (`openlibrary_works_by_isbn.py`), and proposes the work most of them point to (`isbn_match_decide.py`). Writes `raw.isbndb`, `ops.match_proposals` and `ops.ol_corrections`; changes nothing in core. |
+| `windmill/f/booklist/author_master.flow/` | Gives each of our authors the Open Library author ID most of their works carry (`openlibrary_work_authors.py`, `author_master_decide.py`), stores `core.authors` and links works to them, checks every work against its author (`ops.author_checks`), records duplicate Open Library authors (`ops.ol_corrections`), and proposes works by author where a work has the wrong author or none, or ISBNs conflict (`author_resolve.py`; `ops.match_proposals`, method `author`). |
+| `run_flow.py` | Runs a flow from `windmill/` outside Windmill: Python steps run locally, `capella_query` steps are sent to Windmill as jobs (large lists in batches). For bootstrapping, where slow calls to outside APIs would use up Windmill executions. |
 | `load_master_v2.py` | Puts each row of a Master v2 workbook (exported as .xlsx, kept outside the repo) into `raw.master_v2` through Windmill, then runs the flow above. Re-runnable. |
 | `windmill/f/booklist/openlibrary_refresh_works.flow/` | Finds the works checked longest ago (none within 30 days) and passes them to the flow above as one batch. |
 | `windmill/f/booklist/openlibrary_refresh_works.schedule.yaml` | Runs the refresh for up to 250 works at 03:17 UTC on the 1st of each month. |
@@ -102,3 +104,19 @@ much shorter. Raise `batch_size` or lower `min_interval_s` in the schedule
 to trade executions for coverage.
 - Not yet compared: these YAML files against what `wmill sync pull`
   produces. `deploy.py` sends them through the API, which accepted them.
+
+## Bootstrapping outside Windmill (2026-12-29)
+
+Windmill counts one execution per second of a job's run time, so the first
+full passes over every work (thousands of calls to Open Library at about one
+a second) would use most of the free plan's monthly 1,000. `run_flow.py`
+runs the same flow files from any machine that can reach the outside APIs:
+Python steps run there, and only the database steps go to Windmill, about
+2 executions per 1,000 documents, so the database password stays in
+Windmill. A direct database connection from a Claude Code cloud session
+isn't possible: its network allows HTTPS on port 443 only, and Capella's
+HTTP Data API is a paid add-on.
+
+The full `author_master` pass cost about 50 executions this way, against
+about 300 inside Windmill. Ongoing, scheduled work (refreshing a batch of
+works a month, new award announcements) runs in Windmill itself.

@@ -101,8 +101,28 @@ def main(rows: list, ol_works: dict) -> dict:
             else:
                 status = "author_mismatch"
             checks.append({"k": "author::" + w["work_id"], "v": {
-                "type": "author_check", "work_id": w["work_id"], "title": w["title"],
+                "type": "author_check", "work_id": w["work_id"], "book_id": w.get("book_id"),
+                "title": w["title"],
                 "author": w["author"], "ol_work": ol_id, "ol_work_title": (ol or {}).get("title"),
                 "ol_work_authors": (ol or {}).get("author_names"), "author_ol": master,
                 "proposal_status": w.get("status"), "status": status}})
-    return {"authors": authors, "links": links, "checks": checks}
+    # Open Library duplicate author records, to propose merging.
+    corrections = [{"k": "duplicate_authors::" + "+".join(sorted([a["v"]["ids"]["openlibrary"], *a["v"]["ids"]["openlibrary_duplicates"]])),
+                    "v": {"type": "ol_correction", "status": "proposed", "kind": "duplicate_authors",
+                          "authors": sorted([a["v"]["ids"]["openlibrary"], *a["v"]["ids"]["openlibrary_duplicates"]]),
+                          "names": a["v"]["openlibrary_names"], "keep": a["v"]["ids"]["openlibrary"],
+                          "evidence": f"works of {a['v']['name']} are split across these author records"}}
+                   for a in authors if a["v"]["ids"]["openlibrary_duplicates"]]
+    # Several of our author names on one Open Library author: a typo or
+    # name form on our side, or a wrong match (another person, a translator).
+    shared = defaultdict(list)
+    for a in authors:
+        if a["v"]["ids"]["openlibrary"]:
+            shared[a["v"]["ids"]["openlibrary"]].append(a["v"]["name"])
+    for key, names in shared.items():
+        if len(names) > 1:
+            checks.append({"k": "shared_ol_author::" + key, "v": {
+                "type": "author_check", "status": "names_share_ol_author", "author_ol": key,
+                "names": sorted(names),
+                "evidence": "a spelling or name form to merge on our side, or a wrong match"}})
+    return {"authors": authors, "links": links, "checks": checks, "corrections": corrections}
