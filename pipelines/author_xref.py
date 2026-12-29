@@ -63,15 +63,17 @@ def name_key(name):
 class Fetcher:
     """One request a second per host, retries on 429 and server errors."""
 
-    def __init__(self, min_interval_s=1.0):
+    def __init__(self, min_interval_s=1.0, src=None):
+        self.src = src or V  # a sources module: url(), ACCEPT
         self.s = requests.Session()
         self.s.headers["User-Agent"] = V.USER_AGENT
         self.last, self.gap, self.calls = {}, min_interval_s, 0
 
     def get(self, scheme, value):
-        u = V.url(scheme, value)
+        u = self.src.url(scheme, value)
         host = urlparse(u).netloc
-        headers = {"Accept": V.ACCEPT.get(scheme, "application/json")}
+        accept = getattr(self.src, "ACCEPT", {}).get(scheme) or V.ACCEPT.get(scheme, "application/json")
+        headers = {"Accept": accept}
         for attempt in range(4):
             wait = self.last.get(host, 0) + self.gap - time.monotonic()
             if wait > 0:
@@ -86,7 +88,7 @@ class Fetcher:
             if r.status_code in (404, 410):
                 return u, 404, None
             if r.status_code == 200:
-                if "xml" in V.ACCEPT.get(scheme, ""):  # XML is UTF-8 unless it says otherwise
+                if "xml" in accept:  # XML is UTF-8 unless it says otherwise
                     return u, 200, r.content.decode(r.encoding if "charset" in r.headers.get("content-type", "")
                                                     else "utf-8", errors="replace")
                 try:
@@ -102,12 +104,12 @@ def policy():
     return c.get("default") or {}, c.get("endpoints") or {}
 
 
-def fresh(latest, scheme, max_age_days):
+def fresh(latest, ep, max_age_days):
     if not latest or not latest.get("checked_at") or latest.get("status") not in (200, 404):
         # a server error or a failed request is never an answer worth keeping
         return False
     default, eps = policy()
-    rule = {**default, **eps.get(V.ENDPOINT[scheme], {})}
+    rule = {**default, **eps.get(ep, {})}
     days = rule["max_age_days"] if latest.get("status") == 200 else rule["not_found_days"]
     if max_age_days is not None:
         days = max_age_days
@@ -120,8 +122,9 @@ def content_hash(status, body):
     return hashlib.sha1(f"{status}\n{raw}".encode()).hexdigest()[:16]
 
 
-def load_records(idents, fetcher, max_age_days, stats):
-    """Latest response for each identifier, fetching (and storing) where stale."""
+def load_records(idents, fetcher, max_age_days, stats, src=None):
+    """Latest response for each identifier, fetching (and storing) where stale.
+    src: a sources module with endpoint(scheme, value); default vault_sources."""
     idents = sorted(set(idents))
     if not idents:
         return {}
@@ -135,7 +138,8 @@ def load_records(idents, fetcher, max_age_days, stats):
     for i in idents:
         scheme, value = i.split(":", 1)
         prev = latest.get(i)
-        if fresh(prev, scheme, max_age_days) and prev["response"] in bodies:
+        ep = src.endpoint(scheme, value) if src else V.ENDPOINT[scheme]
+        if fresh(prev, ep, max_age_days) and prev["response"] in bodies:
             b = bodies[prev["response"]]
             out[i] = {"status": b["status"], "body": b.get("body"), "fetched_at": b["fetched_at"],
                       "checked_at": prev["checked_at"], "url": b["url"], "response": prev["response"]}
@@ -154,7 +158,7 @@ def load_records(idents, fetcher, max_age_days, stats):
             first = t
             stats["changed" if prev else "new"] += 1
             docs.append({"k": rk, "v": {"type": "response", "identifier": i, "scheme": scheme,
-                                        "endpoint": V.ENDPOINT[scheme], "url": u, "status": status,
+                                        "endpoint": ep, "url": u, "status": status,
                                         "fetched_at": t, "body": body}})
         docs.append({"k": f"latest:{i}", "v": {"type": "latest", "identifier": i, "response": rk,
                                                "status": status, "checked_at": t, "changed_at": first}})

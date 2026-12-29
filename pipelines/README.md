@@ -326,3 +326,38 @@ Rules this set added:
 - **Work dates.** A work whose first-publication year (from Open Library)
   falls before the author was 12 is reported as a probable Open Library error.
 - **Names.** The name check accepts any of the golden record's other names.
+
+### Works and editions: three matrices (2026-12-29)
+
+```sh
+python pipelines/work_xref.py --author "Edwidge Danticat" --out OUT/
+```
+
+For one author (run `author_xref.py` for them first), one section per work:
+
+1. **Work × source:** our record, the Open Library work and the Wikidata work
+   item (found by its Open Library link, else by title among the author's
+   Wikidata works; edition items are set aside), with a golden value first.
+2. **Work × edition:** every Open Library edition, plus Wikidata edition
+   items with ISBNs Open Library lacks; flagged when dated before the work,
+   credited to another author record, or titled differently.
+3. **Edition × source:** one block per ISBN, comparing Open Library (every
+   edition record with that ISBN), ISBNdb and the LC catalogue (SRU, MARC).
+
+A summary table lists who each source credits across all the works and
+editions (Open Library and Wikidata author IDs, ISBNdb and LC name strings),
+marked ours or not: the links back to the author. Records are stored as vault
+responses; the script also writes `vault.embodiment` (work → edition, per
+source), `vault.authorship` (work or edition → credited author, per source),
+`same_as` links and a golden record `work:<work_id>` with its findings.
+
+First run, Danticat (6 works, 68 editions, 61 ISBNs): the 1960 date that
+made The Dew Breaker look older than the author came from one Open Library
+edition (ISBNdb dates that ISBN 2006). Wikidata links three of the works to
+Open Library work IDs that now redirect to ours, which is why a lookup by
+Open Library ID missed them. Open Library has duplicate edition records for
+6 ISBNs; one Open Library ISBN belongs to a different book in ISBNdb; two
+editions credit junk author records ("n/a", "BookSource Staff"). Nothing is
+decided or queued for the sources yet. Google Books is not used: its
+anonymous quota was exhausted.
+

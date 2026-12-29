@@ -33,7 +33,8 @@ capella:
     ops: [review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream]
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
-    vault: [identifier, response, same_as, represents, golden]
+    # embodiment: work -> edition; authorship: work or edition -> author, as each source says
+    vault: [identifier, response, same_as, represents, golden, embodiment, authorship]
   indexes:
     - name: master_v2_by_tab
       keyspace: raw.master_v2
@@ -88,6 +89,12 @@ capella:
     - name: upstream_by_source
       keyspace: ops.upstream
       definition: CREATE INDEX upstream_by_source ON booklist.ops.upstream(source, status)
+    - name: embodiment_by_work
+      keyspace: vault.embodiment
+      definition: CREATE INDEX embodiment_by_work ON booklist.vault.embodiment(work_id)
+    - name: authorship_by_author
+      keyspace: vault.authorship
+      definition: CREATE INDEX authorship_by_author ON booklist.vault.authorship(author_id)
     - name: same_as_by_from
       keyspace: vault.same_as
       definition: CREATE INDEX same_as_by_from ON booklist.vault.same_as(from_id)
@@ -139,6 +146,11 @@ cache:
     "viaf:cluster": {max_age_days: 90, not_found_days: 30}      # VIAF cluster JSON
     "bnf:person": {max_age_days: 90, not_found_days: 30}        # data.bnf.fr triples about a person
     "isni:record": {max_age_days: 90, not_found_days: 30}       # ISNI SRU record (isni-b)
+    "ol:work-record": {max_age_days: 90, not_found_days: 30}    # /works/{key}.json
+    "ol:work-editions": {max_age_days: 30, not_found_days: 30}  # /works/{key}/editions.json
+    "isbndb:book": {max_age_days: 180, not_found_days: 60}      # ISBNdb /book/{isbn13}
+    "lc:catalog-isbn": {max_age_days: 180, not_found_days: 60}  # LC catalogue SRU by ISBN (MARC XML)
+    "wdq:sparql": {max_age_days: 30, not_found_days: 7}         # other Wikidata queries (work lookups, labels)
     "wdq:works-by": {max_age_days: 30, not_found_days: 7}       # Wikidata works by an author, with dates
 
 windmill:
