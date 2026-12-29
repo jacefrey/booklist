@@ -370,3 +370,26 @@ works Wikidata lacks (with QuickStatements lines). For Danticat: 16 queued
 (15 corrections, 1 new Wikidata item); a form disagreement and an ISBN that
 two sources give to different books stay for review.
 
+### Edition hub (2026-12-29)
+
+```sh
+python pipelines/edition_hub.py --author "Edwidge Danticat" [--dry-run]
+```
+
+Our own edition records, `core.editions` (key = UUID, `edition:<uuid>` in the
+vault), alongside the author and work hubs. Source edition records (Open
+Library editions, Wikidata edition items) that share an ISBN are one
+edition, so duplicate Open Library records collapse; the ISBNdb and LC
+catalogue records for its ISBNs join it, unless the source gives the ISBN to
+a book by someone else (a different title alone is taken as a translation's).
+UUIDs are kept across rebuilds: a cluster takes the hub its records already
+represent. Golden values follow the docstring's order (LC first, then
+ISBNdb or Open Library); an Open Library date before the work is not used.
+Writes `represents` (edition → each source record), `embodiment` (our work →
+our edition) and a golden record per edition. `work_xref.py` now builds the
+hub too and draws matrices 2 and 3 from it (`--no-hub` to leave it unsaved).
+
+Danticat: 59 editions from 143 source records; 6 with duplicate Open Library
+records (one with four), 3 translations whose ISBNdb title is the translated
+one, 1 ISBN that ISBNdb gives to another book.
+

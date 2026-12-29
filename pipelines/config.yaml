@@ -27,7 +27,7 @@ capella:
   bucket_ram_mb: 1024            # paid clusters only
   scopes:
     raw: [openlibrary, master_v2, isbndb, wikidata, loc]
-    core: [works, lists, appearances, aliases, authors, author_ids]
+    core: [works, lists, appearances, aliases, authors, author_ids, editions]
     # decisions: rulings that every build applies; upstream: proposed
     # corrections to the sources, sent only after review.
     ops: [review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream]
@@ -89,6 +89,9 @@ capella:
     - name: upstream_by_source
       keyspace: ops.upstream
       definition: CREATE INDEX upstream_by_source ON booklist.ops.upstream(source, status)
+    - name: editions_by_author
+      keyspace: core.editions
+      definition: CREATE INDEX editions_by_author ON booklist.core.editions(author_id, work_id)
     - name: embodiment_by_work
       keyspace: vault.embodiment
       definition: CREATE INDEX embodiment_by_work ON booklist.vault.embodiment(work_id)

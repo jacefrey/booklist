@@ -56,7 +56,7 @@ LANG = {"eng": "en", "en": "en", "english": "en", "Q1860": "en", "fre": "fr", "f
         "Q150": "fr", "fra": "fr", "hat": "ht", "ht": "ht", "Q33491": "ht", "spa": "es", "es": "es", "spanish": "es",
         "Q1321": "es", "deu": "de", "ger": "de", "de": "de", "Q188": "de", "ita": "it", "it": "it", "Q652": "it",
         "por": "pt", "pt": "pt", "Q5146": "pt", "dut": "nl", "nl": "nl", "Q7411": "nl", "jpn": "ja", "Q5287": "ja",
-        "swe": "sv", "Q9027": "sv", "nor": "no", "Q9043": "no", "dan": "da", "Q9035": "da", "kor": "ko", "Q9176": "ko",
+        "swe": "sv", "Q9027": "sv", "nor": "no", "nob": "no", "nno": "no", "Q9043": "no", "dan": "da", "Q9035": "da", "kor": "ko", "Q9176": "ko",
         "chi": "zh", "Q7850": "zh", "heb": "he", "Q9288": "he", "pol": "pl", "Q809": "pl", "tur": "tr", "Q256": "tr"}
 
 
@@ -688,14 +688,19 @@ def render_work(author, w):
                           f'<table><thead><tr>{head3}</tr></thead><tbody>{"".join(rows3)}</tbody></table></div></details>')
     m3 = "".join(blocks) or "<p class='desc'>No ISBNs.</p>"
     notes = "".join(f"<li>{esc(f['text'])}</li>" for f in w["findings"]) or "<li>No disagreements found.</li>"
+    hub_note = ""
+    if w.get("hubs") is not None:
+        m2, m3, n_ed, n_rec = hub_matrices(author, w)
+        hub_note = f"{n_ed} editions from {n_rec} source records"
     return f"""
 <section class="author" id="w-{esc(w['id'])}">
   <h2>{esc(g['title'][0] or w['title'])} <span class="life">{esc(g['year'][0] or '')}</span></h2>
   <h3>1 · Work × source</h3>{m1}
   <h3>What the records disagree on</h3><ul class="notes">{notes}</ul>
-  <h3>2 · Work × edition <span class="more">({len(w['rows'])} editions; red: dated before the work, another
-  author record, or a different title)</span></h3>{m2}
-  <h3>3 · Edition × source <span class="more">(one block per ISBN; opened where sources disagree)</span></h3>{m3}
+  <h3>2 · Work × edition <span class="more">({esc(hub_note) if hub_note else str(len(w['rows'])) + ' editions'};
+  golden values, with the source each came from)</span></h3>{m2}
+  <h3>3 · Edition × source <span class="more">(one block per edition: our edition first, then every source record
+  it clusters; opened where they disagree)</span></h3>{m3}
 </section>"""
 
 
@@ -708,6 +713,69 @@ def contributor_role(works, name):
                 if m and AX.same_name(m.group(1), name):
                     return m.group(2).lower()
     return None
+
+
+HUB_ATTRS = [("title", "Title"), ("subtitle", "Subtitle"), ("publisher", "Publisher"), ("year", "Year"),
+             ("pages", "Pages"), ("language", "Language"), ("format", "Format")]
+
+
+def hub_matrices(author, w):
+    """Matrix 2 and 3 from the edition hub: our editions, and each one's source records."""
+    hubs = [e for e in w["hubs"] if e["work"]["id"] == w["id"]]
+    rows, blocks = [], []
+    for e in hubs:
+        g = e["golden"]
+        srcs = {}
+        for m in e["members"]:
+            srcs[m["src"]] = srcs.get(m["src"], 0) + 1
+        bad = [n for n in e["notes"] if "translated title" not in n]
+        recs = " · ".join(f"{W.LABELS[k]} {v}" for k, v in sorted(srcs.items()))
+        lang_ = g["language"][0]
+        trans = lang_ and lang_ != (w["golden"]["language"][0] or "en")
+        rows.append(
+            f'<tr class="{"tr" if trans else ""}"><td class="mono">{esc(e["hub"].split(":", 1)[1][:8])}</td>'
+            f'<td>{esc(g["year"][0] or "—")}<span class="from">{esc(W.LABELS.get(str(g["year"][1]).split(":")[0], ""))}</span></td>'
+            f'<td>{esc(g["publisher"][0] or "—")}</td><td class="mono">{"<br>".join(esc(i) for i in e["isbns"]) or "—"}</td>'
+            f'<td>{esc(lang_ or "—")}{" <span class=note>translation</span>" if trans else ""}</td>'
+            f'<td>{esc(g["format"][0] or "—")}</td><td>{esc(g["pages"][0] or "—")}</td><td>{esc(recs)}</td>'
+            f'<td class="{"diff" if bad else ""}">{esc("; ".join(e["notes"]))}</td></tr>')
+        cols = [(W.LABELS[m["src"]], m["id"], m["rec"], False) for m in e["members"]]
+        cols += [(W.LABELS[r["src"]] + " (other book)", r["id"], r["rec"], True) for r in e["rejected"]]
+        body, diffs = [], 0
+        for a, label in HUB_ATTRS + [("authors", "Author"), ("contributors", "Contributors"), ("lccn", "LCCN"), ("oclc", "OCLC")]:
+            gv = g.get(a, (None, None))
+            vals = [ed_value(author, r, "date" if a == "year" else a) for _, _, r, _ in cols]
+            if not any(vals) and not gv[0]:
+                continue
+            gk = ed_key("date" if a == "year" else a, gv[0]) if gv[0] is not None else None
+            tds = []
+            for (_, _, _, rej), v in zip(cols, vals):
+                k = ed_key("date" if a == "year" else a, v)
+                if v is None:
+                    tds.append(cell("empty", "—"))
+                elif rej or gk is None or k is None:
+                    tds.append(cell("self" if rej else "", esc(v)))
+                else:
+                    st = "same" if k == gk else "diff"
+                    diffs += st == "diff"
+                    tds.append(cell(st, esc(v)))
+            src = str(gv[1] or "").split(":")[0]
+            gcell = (f'<td class="golden">{esc(gv[0])}<span class="from">{esc(W.LABELS.get(src, src))}</span></td>'
+                     if gv[0] else '<td class="golden"></td>')
+            body.append(f'<tr><th class="attr">{esc(label)}</th>{gcell}{"".join(tds)}</tr>')
+        head = '<th class="attr"></th><th class="golden">Our edition</th>' + "".join(
+            f'<th class="src{" found" if rej else ""}"><span class="lab">{esc(l)}</span><span class="sub">{a_link(x, x.split(":", 1)[1])}</span></th>'
+            for l, x, _, rej in cols)
+        summ = (f'{esc(", ".join(e["isbns"]) or "no ISBN")} · {esc(g["publisher"][0] or "?")} {esc(g["year"][0] or "")} · '
+                f'{len(e["members"])} record{"s" if len(e["members"]) != 1 else ""}'
+                + (f' · <b>{diffs} disagreement{"s" if diffs != 1 else ""}</b>' if diffs else "")
+                + (f' · <b>{esc("; ".join(bad))}</b>' if bad else ""))
+        blocks.append(f'<details{" open" if diffs or bad else ""}><summary>{summ}</summary><div class="wrap">'
+                      f'<table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div></details>')
+    eh = ["Edition", "Year", "Publisher", "ISBN", "Language", "Format", "Pages", "Source records", "Notes"]
+    m2 = (f'<div class="wrap"><table class="eds"><thead><tr>{"".join(f"<th>{h}</th>" for h in eh)}</tr></thead>'
+          f'<tbody>{"".join(rows)}</tbody></table></div>')
+    return m2, "".join(blocks), len(hubs), sum(len(e["members"]) for e in hubs)
 
 
 def credits_table(author, works):
@@ -798,6 +866,7 @@ def main():
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--max-age-days", type=float)
     ap.add_argument("--title")
+    ap.add_argument("--no-hub", action="store_true", help="show the edition hub but don't save it")
     args = ap.parse_args()
     R.DB["host"] = R.data_api_host()
     http = requests.Session()
@@ -810,7 +879,13 @@ def main():
         w["golden"] = golden_work(author, w)
         w["rows"] = edition_rows(author, w, w["golden"])
         w["findings"] = work_findings(author, w, w["golden"], w["rows"])
+    import edition_hub  # imports this module, so not at the top
+    hubs = edition_hub.build(author, works)
+    for w in works:
+        w["hubs"] = hubs
     saved = save(author, works)
+    if not args.no_hub:
+        saved.update(edition_hub.save(author, hubs))
     args.out.mkdir(parents=True, exist_ok=True)
     out = args.out / "index.html"
     out.write_text(render(author, works, args.title or f"{author['name']}: works and editions"))
