@@ -86,6 +86,7 @@ from typing import TypedDict
 import requests
 
 from f.booklist import booklist_common as C
+from f.booklist import edition_names as N
 from f.booklist import vault_sources as V
 
 now = C.now
@@ -107,7 +108,7 @@ def use(query, wdq_rule=None):
 def sparql(name, query, http):
     return C.sparql(q, name, query, http, WDQ_RULE)
 # Bump a version when its rule changes: every work then gets a new version, recording the change.
-RULES = {"work_title": ("bv_works.title", 4), "work_publication": ("bv_works.publication", 4),
+RULES = {"work_title": ("bv_works.title", 5), "work_publication": ("bv_works.publication", 4),
          "work_form": ("bv_works.form", 1), "work_language": ("bv_works.language", 4)}
 
 
@@ -168,7 +169,7 @@ def active(d, t):
 
 def decisions(ids, t):
     rows = q("SELECT META(d).id AS k, d.* FROM booklist.ops.decisions AS d "
-             "WHERE d.kind IN ['work_year', 'work_form', 'form_term'] AND d.status IS VALUED")
+             "WHERE d.kind IN ['work_year', 'work_form', 'form_term', 'work_title'] AND d.status IS VALUED")
     out = {}
     for d in rows:
         wid = (d.get("data") or {}).get("work_id") or d.get("work_id")
@@ -442,18 +443,115 @@ def pick(cands, reason_none):
     return val(c[2], c[3], c[4], c[5], c[6], shown)
 
 
-def title_sat(w, wd):
+def work_names(ids):
+    """{work id: (version key, names)} from bv.work_names, for the works that have them."""
+    ids, out = sorted(ids), {}
+    for n in range(0, len(ids), 500):
+        cur = q("SELECT c.work_id, c.version FROM booklist.bv.work_names AS c USE KEYS $k",
+                {"k": [f"cur:{i}" for i in ids[n:n + 500]]})
+        vals = q("SELECT META(c).id AS k, c.`values`.names FROM booklist.bv.work_names AS c USE KEYS $k",
+                 {"k": [c["version"] for c in cur]}) if cur else []
+        names = {v["k"]: v["names"] for v in vals}
+        out.update({c["work_id"]: (c["version"], names.get(c["version"]) or []) for c in cur})
+    return out
+
+
+# words title case keeps lower case inside a title; not "up", "off", "on", "so" (often adverbs: "Wake Up")
+LOWER = {"a", "an", "the", "and", "but", "or", "nor", "for", "as", "at", "by", "in", "of", "to", "vs"}
+
+
+def list_casing(title):
+    """Our lists' title with title case put right ("Claire Of The Sea Light" -> "Claire of the Sea Light"):
+    small words lower case unless first, last or after a colon. Other casings are left as they are."""
+    t = title or ""
+    words = re.findall(r"[^\W\d_]+", t)
+    if N.casing(t) != "title" or not any(w[0].isupper() and w.lower() in LOWER for w in words[1:-1]):
+        return t
+    parts = re.split(r"(\s+)", t)
+    out, first = [], True
+    for i, p in enumerate(parts):
+        core = re.sub(r"[^\w']", "", p)
+        last = i == len(parts) - 1
+        if not first and not last and core.lower() in LOWER and core[:1].isupper():
+            p = p.replace(core, core.lower(), 1)
+        if p.strip():
+            first = p.rstrip().endswith((":", "?", "!", "—")) or p.strip().lower() in ("or,", "or;")
+        out.append(p)
+    return "".join(out)
+
+
+def join_subtitle(title, sub):
+    """"Goodbye, Columbus" + "And Five Short Stories" -> "Goodbye, Columbus and Five Short Stories"; else a colon."""
+    if not sub:
+        return title
+    m = re.match(r"(?i)(and|&)\s+(.*)", sub)
+    return f"{title} and {m.group(2)}" if m else f"{title}: {sub}"
+
+
+def names_choice(nm, lang0):
+    """The name the editions agree on for display: the English one (the original's when written in
+    English), with its subtitle: the one most of its editions carry, else one of kind `title` that its
+    earliest editions carry (on two or more). Returns (name, subtitle, why) or None."""
+    if not nm:
+        return None
+    ns = nm[1]
+    n = next((x for x in ns if x.get("preferred") and x["role"] == ("original" if lang0 in ("en", None) else "english")),
+             None) or next((x for x in ns if x.get("preferred") and x["language"] == "en"), None)
+    if not n:
+        return None
+    sub, why_sub = n.get("subtitle"), "carried by most of its editions"
+    if not sub:
+        s = next((s for s in n.get("subtitles_seen") or [] if s["kind"] == "title" and s["editions"] >= 2
+                  and n.get("first_year") and s.get("first_year") == n["first_year"]), None)
+        sub, why_sub = (s["subtitle"], f"carried by its earliest editions ({s['first_year']}; "
+                                       f"{s['editions']} of {n['editions']} editions)") if s else (None, None)
+    why = (f"the name {n['editions']} of its editions carry"
+           + (f" ({n['library_editions']} with a library record)" if n.get("library_editions") else ""))
+    return n, sub, why, why_sub
+
+
+def title_sat(w, wd, nm=None, ds=(), t=None):
     it = wd[0]
-    cands = [(1, "booklist_v2", w.get("title"), "source_selection", "booklist_v2", [f"core.works:{w['id']}.title"],
-              "the title our lists use")]
+    lang = sorted(it["langs"]) if it else []
+    lang0 = lang_code(lang[0]) if len(lang) == 1 else None
+    ch = names_choice(nm, lang0)
+    cands = decision_cands(ds, t)
+    if ch and ch[0]["editions"] >= 2:
+        cands.append((1, "editions", ch[0]["title_proper"], "consensus", "editions", [nm[0]], ch[2]))
+    lt = list_casing(w.get("title"))
+    cands.append((2, "booklist_v2", lt, "standardization" if lt != w.get("title") else "source_selection",
+                  "booklist_v2", [f"core.works:{w['id']}.title"],
+                  "the title our lists use" + (", title case put right" if lt != w.get("title") else "")))
+    if ch and ch[0]["editions"] < 2:
+        cands.append((2.5, "editions", ch[0]["title_proper"], "consensus", "editions", [nm[0]], ch[2]))
     if it and it["label"]:
-        cands.append((2, f"wikidata:{it['qid']}", it["label"], "source_selection", "wikidata",
+        cands.append((3, f"wikidata:{it['qid']}", it["label"], "source_selection", "wikidata",
                       [f"wikidata:{it['qid']}"], "Wikidata's English label"))
     out = {"display_title": pick(cands, "no title from any source")}
+    dt = out["display_title"]
+    if dt["method"] in ("manual_decision", "rule_decision"):
+        d = next(d for d in ds if d["k"] == dt["source"])
+        sub = (d.get("data") or {}).get("subtitle")
+        out["display_subtitle"] = val(sub, dt["method"], dt["source"], dt["evidence"], dt["reason"], []) if sub \
+            else none("the decision gives no subtitle")
+    elif dt["source"] == "editions" and ch[1]:
+        out["display_subtitle"] = val(ch[1], "consensus", "editions", [nm[0]], ch[3], ch[0].get("subtitles_seen"))
+    else:
+        out["display_subtitle"] = none("no subtitle most editions, or its earliest editions, carry"
+                                       if dt["source"] == "editions" else "the title is not from the editions")
+    out["full_title"] = val(join_subtitle(dt["value"], out["display_subtitle"]["value"]), "derivation", None,
+                            [], "display title and subtitle", []) if dt["value"] else none("no title")
     orig = sorted(t for t in it["titles"]) if it else []
     lang = sorted(it["langs"]) if it else []
     lang0 = lang_code(lang[0]) if len(lang) == 1 else None
-    if orig and lang0 and lang0 != "en":
+    on = next((x for x in (nm[1] if nm else []) if x.get("preferred") and x["role"] == "original"), None)
+    if on and lang0 and lang0 != "en" and on["language"] == lang0 and on["editions"] >= 2:
+        out["original_title"] = val(on["title_proper"], "consensus", "editions", [nm[0]],
+                                    f"the name {on['editions']} of its editions in the original language carry",
+                                    [{"value": t, "source": "wikidata"} for t in orig])
+        out["original_title_language"] = val(lang0, "standardization", "wikidata", [f"wikidata:{it['qid']}"],
+                                             "Wikidata's language of work (P407), as a language code", [])
+    elif orig and lang0 and lang0 != "en":
         out["original_title"] = val(orig[0], "source_selection", "wikidata", [f"wikidata:{it['qid']}"],
                                     "Wikidata's title (P1476) of a work not written in English",
                                     [{"value": t, "source": "wikidata"} for t in orig])
@@ -657,12 +755,14 @@ def refresh(all_=False, author_id=None, work_ids=None, dry=False, quiet=False, p
     t = datetime.now(timezone.utc).isoformat(timespec="seconds")
     dec, _ = decisions({w["id"] for w in works}, t)
     wd = wikidata(works, http)
+    nms = work_names({w["id"] for w in works})
     sats = {s: {} for s in RULES}
     conflicts, absent = [], {}
     for w in works:
         d, x = dec.get(w["id"], {}), wd[w["id"]]
         inputs = x[2] if x[0] else []
-        sats["work_title"][w["id"]] = (title_sat(w, x), inputs)
+        sats["work_title"][w["id"]] = (title_sat(w, x, nms.get(w["id"]), d.get("work_title", []), t),
+                                       inputs + ([nms[w["id"]][0]] if w["id"] in nms else []))
         pub, c = publication_sat(w, x, d, t)
         sats["work_publication"][w["id"]] = (pub, inputs)
         if c:

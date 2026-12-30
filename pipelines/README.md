@@ -622,3 +622,28 @@ the work's title in another language count toward it, as used there.
 
 First run (Danticat 6 works, Roth 15): 99 names in 15 languages. Step 3
 (open) points the work title satellite at these names.
+
+### Display titles from the work names (2026-12-30)
+
+The work title satellite (`bv_works.title`, rule version 5) now reads
+`bv.work_names`. Its display title is, in order:
+1. an owner's `work_title` decision (`work_decide.py title`), which can give
+   a subtitle too;
+2. the editions' consensus: the preferred English name (the original's,
+   for a work written in English), when two or more editions carry it;
+3. our lists' title, with title case put right ("Claire Of The Sea Light"
+   to "Claire of the Sea Light": articles, conjunctions and short
+   prepositions lower case unless first, last, after a colon or after
+   "Or,"; "up", "off", "on" and "so" are left alone, being often adverbs);
+4. a single edition's name;
+5. Wikidata's English label.
+
+New fields: `display_subtitle` (the subtitle most of the name's editions
+carry, else one of kind `title` its earliest editions carry on two or more)
+and `full_title` (title and subtitle; a subtitle starting "and" joins
+without a colon: "Goodbye, Columbus and Five Short Stories"). For a work
+not written in English, the original title prefers the editions' preferred
+name in that language over Wikidata's P1476.
+
+First run: 21 works take their title from the editions, 914 have our lists'
+title case put right, 3,230 are unchanged.

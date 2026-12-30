@@ -8,6 +8,13 @@
     python pipelines/work_decide.py relink --work WORK_ID --to OL19549764W \
         --evidence isbndb:9781435122963 --reason "..."
 
+    python pipelines/work_decide.py title --work WORK_ID --value "Goodbye, Columbus" \
+        [--subtitle "and Five Short Stories"] --evidence ... --reason "..."
+
+The title command records an owner's display-title decision (kind
+work_title, key work_title:<work_id>), with an optional subtitle; it
+outranks the editions' consensus and every source.
+
 The relink command records a work_relink decision: the hub's Open Library
 work ID changes from its current one to --to. The apply_decisions flow's
 relink_works step writes it to core.works (keeping the old ID in
@@ -71,6 +78,24 @@ def record_year(work_id, value, evidence, reason, dry=False):
     return doc
 
 
+def record_title(work_id, value, subtitle, evidence, reason, dry=False):
+    w = q("SELECT META(w).id AS id, w.title, w.author_id FROM booklist.core.works AS w USE KEYS $k", {"k": [work_id]})
+    if not w:
+        raise SystemExit(f"no work {work_id}")
+    w = w[0]
+    cur = q("SELECT RAW m.display_title FROM booklist.mart.works_current AS m USE KEYS $k", {"k": [work_id]})
+    doc = {"k": f"work_title:{work_id}", "v": {
+        "type": "decision", "kind": "work_title", "entity": "work", "work_id": work_id, "author_id": w["author_id"],
+        "data": {"value": value, "subtitle": subtitle, "was": cur[0] if cur else w["title"], "work_id": work_id,
+                 "evidence": evidence},
+        "rule": "work_decide.title", "reason": reason, "status": "accepted", "decided_by": "owner",
+        "decided_at": AX.now(), "finding": f"{w['title']}: display title"}}
+    print(f"{w['title']}: {doc['v']['data']['was']} -> {value}" + (f" / {subtitle}" if subtitle else "") + f" ({reason})")
+    if not dry:
+        AX.save_decisions([doc])
+    return doc
+
+
 def record_relink(work_id, to, evidence, reason, dry=False):
     w = q("SELECT META(w).id AS id, w.title, w.author_id, w.ids FROM booklist.core.works AS w USE KEYS $k",
           {"k": [work_id]})
@@ -105,6 +130,20 @@ def main():
         args = ap.parse_args(sys.argv[2:])
         R.DB["host"] = R.data_api_host()
         record_relink(args.work, args.to, args.evidence, args.reason, args.dry_run)
+        if not args.dry_run:
+            print("refreshed:", bv_works.refresh(work_ids={args.work}, quiet=True))
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "title":
+        ap = argparse.ArgumentParser(prog="work_decide.py title", description="Record a work's display title.")
+        ap.add_argument("--work", required=True)
+        ap.add_argument("--value", required=True)
+        ap.add_argument("--subtitle", help="the display subtitle, if any")
+        ap.add_argument("--evidence", required=True, action="append")
+        ap.add_argument("--reason", required=True)
+        ap.add_argument("--dry-run", action="store_true")
+        args = ap.parse_args(sys.argv[2:])
+        R.DB["host"] = R.data_api_host()
+        record_title(args.work, args.value, args.subtitle, args.evidence, args.reason, args.dry_run)
         if not args.dry_run:
             print("refreshed:", bv_works.refresh(work_ids={args.work}, quiet=True))
         return

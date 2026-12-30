@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 from f.booklist import edition_names as N
 
-RULE, VERSION = "work_names", 1
+RULE, VERSION = "work_names", 2
 GENERIC = re.compile(r"^(the )?(selected|collected|complete|new( and selected)?|early|late|last|best|great|"
                      r"other|short|uncollected)?\s*(stories|short stories|tales|novels|novellas|works|fiction|"
                      r"writings|poems|essays|plays|selections|stories and novellas|novels and stories)"
@@ -134,7 +134,9 @@ def names(work, eds, witnesses, author_keys):
                 subs.setdefault(sk, []).append(e)
         seen = [{"subtitle": N.best_form([{"id": e["edition_id"], "src": "edition", "subtitle": e["subtitle"],
                                             "cleaned": []} for e in es], "subtitle", lang)["subtitle"],
-                 "kind": sk[1], "editions": len(es)} for sk, es in sorted(subs.items(), key=lambda kv: -len(kv[1]))]
+                 "kind": sk[1], "editions": len(es),
+                 "first_year": min((e["year"] for e in es if e.get("year")), default=None)}
+                for sk, es in sorted(subs.items(), key=lambda kv: -len(kv[1]))]
         own = sum(1 for e in g if e.get("language") in (lang, None))
         lib_subs = {N.match_key(e["subtitle"], lang) for e in g if e.get("subtitle")
                     and str(e.get("chosen_from", "")).startswith("lccat")}
