@@ -172,6 +172,8 @@ def capella(cfg, api, wm):
             log(f"  index {ix['name']}: creating")
             api.post(f"{k}/queryService/indexes", {"definition": ix["definition"]})
 
+    backup_schedule(api, b, (c.get("backup") or {}).get("schedule"))
+
     cidrs = {x["cidr"] for x in api.get(f"{k}/allowedcidrs", params={"perPage": 100})["data"]}
     for a in c["allowed_cidrs"]:
         if a["cidr"] in cidrs:
@@ -213,6 +215,20 @@ def database_user(api, k, wm, bucket, users, name, var):
         "access": [{"privileges": ["data_reader", "data_writer"],
                     "resources": {"buckets": [{"name": bucket}]}}]})
     wm.set_variable(var, password, f"Capella password for the {name} database user")
+
+
+def backup_schedule(api, b, want):
+    """The bucket's backup schedule, set to match the config (paid clusters)."""
+    if not want:
+        return log("  backup schedule: none in config")
+    cur = api.get(f"{b}/backup/schedules", ok=(200, 404))
+    if cur and cur.get("type") and contains(cur, want):
+        return log("  backup schedule: as configured")
+    log(f"  backup schedule: {'updating' if cur and cur.get('type') else 'creating'}")
+    if cur and cur.get("type"):
+        api.call("PUT", f"{b}/backup/schedules", write=True, json=want, ok=(202, 204))
+    else:
+        api.call("POST", f"{b}/backup/schedules", write=True, json=want, ok=(202, 201))
 
 
 def data_api(api, k, want):

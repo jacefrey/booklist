@@ -22,6 +22,10 @@ lines kept) or running. Authors done are skipped. Each step's output goes to
 DIR/logs/<author_id>.log; the matrices author_xref.py and work_xref.py draw go
 to DIR/out/ (scratch, not kept).
 
+Capella: --wake turns the cluster on first (cluster.py on); --off-when-done
+backs it up and turns it off once the run ends for the day (quota used up or
+queue empty), but not when stopped by --limit or interrupted.
+
 ISBNdb's daily quota: the fetcher writes DIR/isbndb_quota when ISBNdb refuses
 for it, and stops calling ISBNdb in every step. The runner then finishes the
 current author (marked partial) and stops.
@@ -132,8 +136,15 @@ def main():
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--max-isbns", type=int, default=600,
                     help="set aside (status deferred) authors whose works have more ISBNs than this")
+    ap.add_argument("--wake", action="store_true", help="turn the Capella cluster on first if it's off")
+    ap.add_argument("--off-when-done", action="store_true",
+                    help="turn the cluster off (after a backup) when the run ends because ISBNdb's quota is used up "
+                         "or the queue is empty; not when stopped by --limit or interrupted")
     ap.add_argument("--no-satellites", action="store_true", help="don't run bv_works and bv_authors at the end")
     args = ap.parse_args()
+    if args.wake:
+        import cluster
+        cluster.Cluster().turn_on()
     R.DB["host"] = R.data_api_host()
     if args.status:
         return status()
@@ -150,13 +161,14 @@ def main():
     fetcher = AX.Fetcher(src=W)
     print(f"{len(authors)} authors; {sum(1 for s in state.values() if s == 'done')} done; {len(todo)} to run",
           flush=True)
-    ran = 0
+    ran, finished = 0, False
     try:
         for a in todo:
             if args.limit and ran >= args.limit:
                 break
             if quota.exists():
                 print(f"ISBNdb quota used up ({quota.read_text().strip()}): stopping", flush=True)
+                finished = True
                 break
             t0 = time.time()
             base = {"type": "author_build", "author_id": a["id"], "name": a["name"], "n_works": a.get("n_works"),
@@ -177,11 +189,18 @@ def main():
             print(f"{ran:4} {st:8} {round(time.time() - t0):5}s {n_isbn:5} ISBNs  {a['name']}"
                   + (f"  ({err})" if err else ""),
                   flush=True)
+        else:
+            finished = not args.limit or ran < args.limit
+        finished = finished or quota.exists()
     finally:
         if ran and not args.no_satellites:
             print("computed satellites for works and authors ...", flush=True)
             satellites(d, env)
             print("done", flush=True)
+    if finished and args.off_when_done:
+        import cluster
+        print("turning the cluster off ...", flush=True)
+        cluster.Cluster().turn_off()
 
 
 if __name__ == "__main__":

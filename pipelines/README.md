@@ -742,3 +742,29 @@ deferred (a classic with hundreds of editions), to run by name when wanted.
 When ISBNdb refuses for its quota, the shared fetcher writes
 DIR/isbndb_quota and every step stops asking it; the current author is
 marked partial and the runner stops.
+
+### Turning the cluster off and on; backups (2026-12-30)
+
+```sh
+python pipelines/cluster.py status
+python pipelines/cluster.py on          # waits until healthy and the Data API answers
+python pipelines/cluster.py off         # refuses during an author run; backs up first
+python pipelines/cluster.py backup      # on-demand full backup, waited for
+python pipelines/run_authors.py --work-dir DIR --wake --off-when-done
+```
+
+Measured on the one-node cluster: turning off takes about 3½ minutes
+including a full backup (about a minute for 330,000 documents, 478 MB);
+turning on takes about 3½ minutes. The Data API keeps its address (and
+reports itself enabled while the cluster is off), so this environment's
+network secret for it keeps working; `power.data_api_off_when_off` in
+config.yaml stays false.
+
+Backups: `backup.schedule` in config.yaml (applied by deploy.py) is a weekly
+full backup on Sunday with daily incrementals, kept 30 days. Scheduled
+backups only run while the cluster is on; `cluster.py off` takes one first.
+Capella keeps a cluster off for at most 30 days.
+
+Windmill's monthly refresh (03:17 UTC on the 1st) needs the cluster on; it
+fails if the cluster is off then. Waking the cluster from Windmill needs the
+Management API key there: not done yet.

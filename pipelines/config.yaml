@@ -25,6 +25,20 @@ capella:
     data_api: true
   bucket: booklist
   bucket_ram_mb: 1024            # paid clusters only
+  # Backups of the bucket (deploy.py applies the schedule; cluster.py off
+  # takes an on-demand full backup before turning the cluster off).
+  # Scheduled backups run only while the cluster is on; backups keep
+  # expiring on their retention while it's off.
+  backup:
+    schedule:
+      type: weekly
+      weeklySchedule: {dayOfWeek: Sunday, startAt: 10, incrementalEvery: 24, retentionTime: 30days,
+                       costOptimizedRetention: false}
+  # cluster.py on/off. data_api_off_when_off: also turn the Data API off
+  # (its address may change when turned back on, and this environment's
+  # network secret is tied to that address).
+  power:
+    data_api_off_when_off: false
   scopes:
     raw: [openlibrary, master_v2, isbndb, wikidata, loc]
     core: [works, lists, appearances, aliases, authors, author_ids, editions]
