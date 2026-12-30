@@ -690,7 +690,9 @@ apply_decisions flow runs it last, after bv_works):
   Hong Kong or Korea; else the last word with its particles.
 - `author_life`: born, died (`{date, precision, year}`), born_year,
   died_year. The golden record's LC dates, else Wikidata's most precise
-  non-deprecated statement; disagreeing years noted in the reason.
+  non-deprecated statement; Wikidata's date when it is the same year as
+  LC's and more precise. dates_disputed lists the fields whose years differ
+  between the sources (Wikidata's statements and LC), for review.
 - `author_ids`: ids (the golden record's vote, else the crosswalk's
   non-conflicting rows), ids_conflicting, and wikidata_shared_with: other
   author hubs claiming the same Wikidata item. A shared item's facts are

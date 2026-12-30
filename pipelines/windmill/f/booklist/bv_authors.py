@@ -52,7 +52,7 @@ import requests
 from f.booklist import booklist_common as C
 from f.booklist import vault_sources as V
 
-RULES = {"author_name": ("bv_authors.name", 1), "author_life": ("bv_authors.life", 1),
+RULES = {"author_name": ("bv_authors.name", 1), "author_life": ("bv_authors.life", 2),
          "author_ids": ("bv_authors.ids", 1)}  # author_ids also gives wikidata_shared_with
 PARTICLES = {"de", "del", "della", "der", "di", "da", "du", "des", "la", "le", "van", "von", "ten", "ter", "zu",
              "dos", "das", "y", "bin", "ibn", "al", "el", "st.", "mac"}
@@ -302,7 +302,10 @@ def life_sat(a, g, wd, qid):
         lc = lc_date(((g or {}).get(f) or {}).get("value"))
         w, disputed = best_date((wd or {}).get(f) or [])
         cands = [{"value": d, "source": f"wikidata:{qid}"} for d in (wd or {}).get(f) or []]
-        if lc:
+        if lc and w and w["year"] == lc["year"] and RANK[w["precision"]] < RANK[lc["precision"]] and not disputed:
+            out[f] = val(w, "source_selection", f"wikidata:{qid}", [f"wikidata:{qid}", f"vault.golden:author:{a['id']}"],
+                         f"Wikidata's date: the same year as LC's ({lc['date']}), more precise", cands)
+        elif lc:
             if w and w["year"] != lc["year"]:
                 disputed = True
             out[f] = val(lc, "source_selection", g[f]["from"], [f"vault.golden:author:{a['id']}"],
@@ -318,6 +321,15 @@ def life_sat(a, g, wd, qid):
     if b and d and d["year"] < b["year"]:
         out["died"] = none(f"a death ({d['date']}) before birth ({b['date']}) dropped", [out["died"]])
         d = None
+    split = {}
+    for f in ("born", "died"):
+        lc = lc_date(((g or {}).get(f) or {}).get("value"))
+        years = {x["year"] for x in (wd or {}).get(f) or [] if RANK[x["precision"]] <= 2} | ({lc["year"]} if lc else set())
+        if len(years) > 1:
+            split[f] = sorted(years)
+    out["dates_disputed"] = val(split, "comparison", None, [f"wikidata:{qid}"] if qid else [],
+                                "the sources (Wikidata's statements, LC) give different years: to review") if split \
+        else none("the sources agree on the year, or there is one")
     for f, y in (("born_year", b), ("died_year", d)):
         src = out[f[:-5] if f.startswith("born") else "died"]
         out[f] = val(y["year"], "derivation", src["source"], src["evidence"], "the year of the date") if y \
