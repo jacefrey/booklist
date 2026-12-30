@@ -667,3 +667,37 @@ wrong. Audio and e-books are not judged. The owner confirms or rejects each
 leave the listing, and confirmed ones no longer count toward the work's
 names. They stay in the collection's edition hub until part works get hubs
 of their own.
+
+### Author satellites (2026-12-30)
+
+```sh
+python pipelines/bv_authors.py [--author NAME ...] [--dry-run] [--review FILE]
+python pipelines/bv_authors.py name --author NAME [--value NAME] [--sort "Family, Given"] --reason "..."
+```
+
+Three computed satellites on the author hub, and `mart.authors_current`
+(rules and their order in `windmill/f/booklist/bv_authors.py`; the
+apply_decisions flow runs it last, after bv_works):
+
+- `author_name`: display_name, sort_name, description. Display name: an
+  owner's `author_name` decision; else the reviewed golden record's name
+  (unless it only adds middle names to ours); else Wikidata's English label
+  when it is our name in another spelling (same letters, a given name spelt
+  a little differently, a middle name cut short, or ours without middle
+  names; never a fuller name, and never losing our accents); else our
+  lists' name. Sort name from Wikidata's family name (P734) when the name
+  ends or begins with it; family name first for citizens of China, Taiwan,
+  Hong Kong or Korea; else the last word with its particles.
+- `author_life`: born, died (`{date, precision, year}`), born_year,
+  died_year. The golden record's LC dates, else Wikidata's most precise
+  non-deprecated statement; disagreeing years noted in the reason.
+- `author_ids`: ids (the golden record's vote, else the crosswalk's
+  non-conflicting rows), ids_conflicting, and wikidata_shared_with: other
+  author hubs claiming the same Wikidata item. A shared item's facts are
+  used only by a hub whose name matches the item's label.
+
+First run (2,449 authors): golden record for 74, one usable Wikidata item
+for 1,883; no birth date for 639; 121 display names differ from our lists'
+(mostly initials, accents and Mc/Mac capitals). 18 Wikidata items are
+claimed by two hubs: duplicate hubs for one person (typos, name forms) and
+a few wrong links (a translator or relative's item).

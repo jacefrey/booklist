@@ -8,9 +8,11 @@ description: >-
   Relinks authors' identifiers and works' Open Library IDs (a hub's business
   key, so a rebuild from master_v2 never undoes it), marks other identities (pen names) and adds
   missing identifiers, from accepted decisions. Decisions about works (year,
-  form, form terms) are not written to the hub: the last step (bv_works)
-  turns them, and the rebuilt hubs, into the works' computed satellites and
-  mart.works_current.
+  form, form terms, title) are not written to the hub: bv_works turns them,
+  and the rebuilt hubs, into the works' computed satellites and
+  mart.works_current; the last step (bv_authors) does the same for authors
+  (author_name decisions, golden records, crosswalk, Wikidata) into
+  mart.authors_current.
 value:
   modules:
     - id: relink_openlibrary
@@ -168,6 +170,24 @@ value:
           work_ids:
             type: javascript
             expr: flow_input.work_ids ?? null
+          dry_run:
+            type: static
+            value: false
+    - id: refresh_authors
+      summary: Recompute the authors' computed satellites and mart.authors_current (only changes add versions)
+      value:
+        type: script
+        path: f/booklist/bv_authors
+        input_transforms:
+          capella:
+            type: static
+            value: $res:f/booklist/capella
+          cache_policy:
+            type: static
+            value: $var:f/booklist/cache_policy
+          author_ids:
+            type: static
+            value: null
           dry_run:
             type: static
             value: false
