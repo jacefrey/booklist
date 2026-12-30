@@ -25,12 +25,13 @@
 # For a language written in another script (Hebrew, Russian, Chinese ...),
 # the title in that script is the name, and a romanised form (LC romanises
 # under the ALA-LC tables) is kept beside it.
+import html
 import re
 import unicodedata
 
 from f.booklist import work_sources as W
 
-RULE, VERSION = "edition_names", 2
+RULE, VERSION = "edition_names", 4
 WEIGHT = {"lccat": 3, "openlibrary": 1, "isbndb": 1, "wikidata": 1}
 LIBRARY = {"lccat"}
 
@@ -429,6 +430,68 @@ def absorb(groups, lang):
     return groups
 
 
+# what follows the author in a byline: other people's roles ("Philip Roth. Aus d. Amerikan. von Kai Molvig",
+# "Edwidge Danticat ; translated by ...")
+CREDIT = re.compile(r"\s*(?:[;=/]|[.,]?\s+\b(?:aus|from the|translated|transl|übers|übersetzt|trad|traduc|traducción|"
+                    r"tr\.|ed\.|edited|with an?|introd|foreword|preface|afterword|illustrat|read by|narrated|"
+                    r"en|y|und|and)\b(?!\s+[A-Z][a-z]+\s*$)).*$", re.I)
+
+
+def clean_byline(s, src):
+    """One name as printed: "by", brackets, dates and others' credits removed; "Roth, Philip" turned
+    round; "PHILIP ROTH" and "Philip. Roth" put right."""
+    s = re.sub(r"\s+", " ", html.unescape(str(s or ""))).strip()
+    s = re.sub(r"\[[^\]]*\]|\((?:by|ed\.?)\)", " ", s, flags=re.I)
+    s = re.sub(r"^\s*(?:by|par|von|di|por|door|af)\s+", "", s, flags=re.I)
+    s = CREDIT.sub("", s)
+    s = re.sub(r",?\s*\(?\d{4}\s*-\s*(?:\d{4})?\)?\s*$", "", s)
+    s = s.strip(" .,;:/")
+    m = re.fullmatch(r"([^,]+),\s*([^,]+?)(?:,\s*(jr\.?|sr\.?|ii|iii))?", s, flags=re.I)
+    if m:  # an inverted heading
+        s = f"{m.group(2)} {m.group(1)}" + (f", {m.group(3)}" if m.group(3) else "")
+    s = re.sub(r"\b([A-Z][a-z]{2,})\.\s", r"\1 ", s)  # "Philip. Roth"
+    if s.isupper() and len(s) > 3:
+        s = " ".join(w.capitalize() if len(w.strip(".")) > 1 else w for w in s.split())
+    return re.sub(r"\s+", " ", s).strip(" .,;:/") or None
+
+
+def byline(members, author_names):
+    """The edition's byline: the name its records print for our author, voted (an LC record's statement
+    of responsibility, 245 $c, copied from the title page, counts three times). Names that are not our
+    author (a publisher, a translator, a co-author) are left out. None if no record gives one."""
+    from f.booklist import bv_authors as BA
+    votes = []
+    for m in members:
+        r, src = m["rec"], m["src"]
+        if src == "wikidata":
+            continue
+        raw = r.get("author_names") or []
+        if src == "lccat":
+            c = [v for k, v in ((r.get("title_parts") or {}).get("245") or {}).get("subfields", []) if k == "c"]
+            raw = c[:1] + list(raw)
+        for x in raw:
+            n = clean_byline(x, src)
+            if n and any(BA.same_person(n, a) for a in author_names):
+                votes.append((n, src, m["id"]))
+                break
+    if not votes:
+        return None
+    groups = {}
+    for n, src, i in votes:
+        groups.setdefault(" ".join(BA.fold(n)), []).append((n, src, i))
+    w = lambda g: sum(WEIGHT.get(src, 1) for _, src, _ in g)  # noqa: E731
+    key, g = sorted(groups.items(), key=lambda kv: (-w(kv[1]), kv[0]))[0]
+    form = sorted(g, key=lambda x: (x[1] not in LIBRARY, -accents(x[0]), x[0].isupper(), x[0]))[0][0]
+    return {"name": form, "key": key, "weight": w(g), "of": sum(w(x) for x in groups.values()),
+            "sources": sorted(i for _, _, i in g),
+            "others": sorted({n for k, x in groups.items() if k != key for n, _, _ in x})}
+
+
+def exact_key(t):
+    """A title's letters and digits, lower case, accents kept, no leading English article."""
+    return re.sub(r"[\W_]+", "", re.sub(r"^(the|a|an)\s+", "", unicodedata.normalize("NFC", str(t or "")).lower()))
+
+
 def name(ed, author_names):
     """The name record of one edition (from the edition hub build: members with records, golden values)."""
     golden_lang = (ed.get("golden") or {}).get("language", (None,))[0]
@@ -515,8 +578,11 @@ def name(ed, author_names):
         "romanized_only": (bool(native) and script(top["title_proper"]) == "Latn"
                            and match_key(top["title_proper"], "en") != work_key),
         # the edition carries the work's own title, not one in its language ("The Human Stain" in Chinese)
-        "work_title_kept": bool(lang and lang != "en" and match_key(top["title_proper"], "en") == work_key),
+        # (accents count: French "Opération Shylock" is a French title, German "Operation Shylock" the work's own)
+        "work_title_kept": bool(lang and lang != "en" and exact_key(top["title_proper"]) == exact_key(
+            split_subtitle(ed["work"].get("title") or "")[0])),
         "translators": translators,
+        "byline": byline(ed["members"], author_names),
         "variant_titles": sorted({(v["title"], v["kind"]) for p in ps for v in p.get("variants") or [] if v["title"]}),
         "chosen_from": top["id"], "subtitle_from": sub_from,
         "agreement": {"weight": weight(win), "of": sum(weight(g) for g in groups.values()), "groups": len(groups)},

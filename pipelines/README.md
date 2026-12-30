@@ -591,6 +591,12 @@ language (no ISBN and no language in any record). Versions follow the
 satellite convention (`v:<edition uuid>:<load time>:<hashdiff>`,
 `cur:<edition uuid>`); a rerun adds none.
 
+Edition names, rule version 4: each record has `byline`, the name its
+records print for the author. An edition in another language keeps the
+work's title only if the title proper is the same with its accents
+(German "Operation Shylock", not French "Opération Shylock"); work names
+take a name's form from its own-language editions.
+
 ### Work names (2026-12-30)
 
 ```sh
@@ -680,7 +686,12 @@ Three computed satellites on the author hub, and `mart.authors_current`
 apply_decisions flow runs it last, after bv_works):
 
 - `author_name`: display_name, sort_name, description. Display name: an
-  owner's `author_name` decision; else the reviewed golden record's name
+  owner's `author_name` decision; else the printed byline, when one is on
+  three or more of the author's English-language editions and on more than
+  half of those with a byline (each edition's `byline` in
+  `bv.edition_names`: its records voted, an LC statement of responsibility,
+  245 `$c`, counting three times; others' credits, publishers and other
+  people's names left out); else the reviewed golden record's name
   (unless it only adds middle names to ours); else Wikidata's English label
   when it is our name in another spelling (same letters, a given name spelt
   a little differently, a middle name cut short, or ours without middle

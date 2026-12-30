@@ -52,7 +52,7 @@ import requests
 from f.booklist import booklist_common as C
 from f.booklist import vault_sources as V
 
-RULES = {"author_name": ("bv_authors.name", 2), "author_life": ("bv_authors.life", 3),
+RULES = {"author_name": ("bv_authors.name", 3), "author_life": ("bv_authors.life", 3),
          "author_ids": ("bv_authors.ids", 2)}  # author_ids also gives wikidata_shared_with
 PARTICLES = {"de", "del", "della", "der", "di", "da", "du", "des", "la", "le", "van", "von", "ten", "ter", "zu",
              "dos", "das", "y", "bin", "ibn", "al", "el", "st.", "mac"}
@@ -297,14 +297,60 @@ def lc_date(s):
     return {"date": s, "precision": prec, "year": int(m.group(1))}
 
 
-def name_sat(a, g, wd, qid, ds):
+BYLINE_MIN = 3  # English-language editions a byline needs, and more than half of those with one
+
+
+def bylines(ids):
+    """{author id: [edition byline records]} from bv.edition_names, English-language editions only."""
+    out = {}
+    for n in range(0, len(ids), 300):
+        eds = q("SELECT META(e).id AS id, e.author_id FROM booklist.core.editions AS e WHERE e.author_id IN $a",
+                {"a": ids[n:n + 300]})
+        if not eds:
+            continue
+        cur = by_keys("bv.edition_names", [f"cur:{e['id']}" for e in eds], "c.edition_id, c.version")
+        vals = by_keys("bv.edition_names", [c["version"] for c in cur],
+                       "META(c).id AS k, c.`values`.edition_id AS e, c.`values`.`language` AS l, c.`values`.byline AS b")
+        who = {e["id"]: e["author_id"] for e in eds}
+        for v in vals:
+            if v.get("b") and v.get("l") in ("en", None):
+                out.setdefault(who[v["e"]], []).append({**v["b"], "edition": v["e"], "version": v["k"]})
+    return out
+
+
+def byline_choice(bs):
+    """(name, editions, of, evidence) when one byline is on BYLINE_MIN or more English editions and on more
+    than half of those with a byline; else None."""
+    if not bs:
+        return None
+    groups = {}
+    for b in bs:
+        groups.setdefault(b["key"], []).append(b)
+    key, g = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))[0]
+    if len(g) < BYLINE_MIN or len(g) * 2 <= len(bs):
+        return None
+    forms = {}
+    for b in g:
+        forms[b["name"]] = forms.get(b["name"], 0) + 1
+    form = sorted(forms, key=lambda f: (-forms[f], -accents(f), f))[0]
+    return form, len(g), len(bs), sorted(b["version"] for b in g)
+
+
+def name_sat(a, g, wd, qid, ds, bs=None):
     out = {}
     ours = a.get("name")
+    by = byline_choice(bs)
     if ds:
         d = ds[0]
         dn = (d.get("data") or {}).get("value")
         out["display_name"] = val(dn, "manual_decision", d["k"], [d["k"]], d.get("reason") or "the owner's decision",
                                   [{"value": ours, "source": "booklist_v2"}])
+    elif by:
+        others = sorted({b["name"] for b in bs if b["name"] != by[0]})
+        out["display_name"] = val(by[0], "consensus", "editions", by[3],
+                                  f"the name printed on {by[1]} of its {by[2]} English-language editions with a byline",
+                                  [{"value": ours, "source": "booklist_v2"}]
+                                  + [{"value": o, "source": "editions"} for o in others])
     elif g and (g.get("name") or {}).get("value") and not fuller(ours, g["name"]["value"]):
         out["display_name"] = val(g["name"]["value"], "source_selection", g["name"]["from"],
                                   [f"vault.golden:author:{a['id']}"], "the reviewed golden record's name",
@@ -488,6 +534,7 @@ def refresh(author_ids=None, dry=False, quiet=False):
     golden = {g["author_id"]: g for g in by_keys("vault.golden", [f"author:{i}" for i in ids])}
     xw = crosswalk(ids)
     dec = decisions(set(ids))
+    bls = bylines(ids)
     qid, shared = {}, {}
     for aid in ids:
         g = golden.get(aid)
@@ -519,7 +566,8 @@ def refresh(author_ids=None, dry=False, quiet=False):
         x = qid.get(aid)
         w = wd.get(x) if x else None
         inp = inputs if x else []
-        sats["author_name"][aid] = (name_sat(a, g, w, x, dec.get(aid)), inp)
+        sats["author_name"][aid] = (name_sat(a, g, w, x, dec.get(aid), bls.get(aid)),
+                                    inp + sorted({b["version"] for b in bls.get(aid, [])}))
         sats["author_life"][aid] = (life_sat(a, g, w, x), inp)
         sats["author_ids"][aid] = (ids_sat(a, g, xw.get(aid, []), shared.get(aid),
                                            aid in shared and aid not in qid, mismatch.get(aid)), [])

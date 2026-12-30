@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 from f.booklist import edition_names as N
 
-RULE, VERSION = "work_names", 2
+RULE, VERSION = "work_names", 3
 GENERIC = re.compile(r"^(the )?(selected|collected|complete|new( and selected)?|early|late|last|best|great|"
                      r"other|short|uncollected)?\s*(stories|short stories|tales|novels|novellas|works|fiction|"
                      r"writings|poems|essays|plays|selections|stories and novellas|novels and stories)"
@@ -125,7 +125,11 @@ def names(work, eds, witnesses, author_keys):
         recs = [{"id": e["edition_id"], "src": "lccat" if str(e.get("chosen_from", "")).startswith("lccat") else "edition",
                  "title_proper": e["title_proper"], "subtitle": e.get("subtitle"), "cleaned": []}
                 for e in g if not e.get("romanized_only") or len(g) == sum(1 for x in g if x.get("romanized_only"))]
-        top = N.best_form(recs, lang=lang if lang != "und" else None)
+        # the form from the name's own-language editions when it has any (not a translation keeping the title)
+        own_recs = [r for r, e in zip(recs, [e for e in g if not e.get("romanized_only") or
+                                            len(g) == sum(1 for x in g if x.get("romanized_only"))])
+                    if e.get("language") in (lang, None)]
+        top = N.best_form(own_recs or recs, lang=lang if lang != "und" else None)
         # subtitle: the one most editions of this name carry, if part of the title
         subs = {}
         for e in g:
