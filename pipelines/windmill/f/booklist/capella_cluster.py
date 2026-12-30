@@ -6,8 +6,8 @@
 #            and turn the cluster off again; otherwise leave it on.
 #
 # Uses the Capella Management API key in the secret variable
-# f/booklist/capella_api_key (Project Owner on the booklist project is
-# enough). Turning on or off takes about 3½ minutes; the backup about one.
+# f/booklist/capella_api_key: the key's secret (token) alone, not its ID
+# (Project Owner on the booklist project is enough). Turning on or off takes about 3½ minutes; the backup about one.
 import base64
 import time
 from datetime import datetime, timezone
@@ -32,6 +32,9 @@ class Capella:
 
     def call(self, method, path, ok=(200,), **kw):
         r = self.s.request(method, API + path, timeout=60, **kw)
+        if r.status_code == 401:
+            raise RuntimeError("Capella refused the key: f/booklist/capella_api_key must hold the API key "
+                               "secret (the token shown once when the key was made), not the key ID")
         if r.status_code not in ok:
             raise RuntimeError(f"{method} {path.split('/clusters/')[-1]} -> {r.status_code}: {r.text[:300]}")
         return r.json() if r.content else None

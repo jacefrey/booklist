@@ -771,6 +771,6 @@ cluster on if it's off and records how it was; its last step (`restore`),
 and the flow's failure handler, put it back as it was, taking a backup
 before turning it off again. That costs 2 executions and about 10 minutes
 when the cluster was off. The script needs a Capella Management API key
-(Project Owner on the booklist project is enough) in the Windmill secret
+(Project Owner on the booklist project is enough; its secret, not its ID) in the Windmill secret
 variable `f/booklist/capella_api_key`, which deploy.py creates with a
 placeholder; the key is pasted in Windmill once, by hand.
