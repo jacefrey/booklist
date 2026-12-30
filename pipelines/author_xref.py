@@ -23,6 +23,7 @@ Design: docs/architecture/2026-12-29-api-vault.md.
 """
 import argparse
 import html
+import os
 import re
 import sys
 import time
@@ -57,8 +58,20 @@ def name_key(name):
 
 # ---------------------------------------------------------------- fetching
 
+ISBNDB_HOST = "api2.isbndb.com"
+
+
+def isbndb_quota_file():
+    """A file whose existence says ISBNdb's daily quota is used up (set by run_authors.py), or None."""
+    p = os.environ.get("ISBNDB_QUOTA_FILE")
+    return Path(p) if p else None
+
+
 class Fetcher:
-    """One request a second per host, retries on 429 and server errors."""
+    """One request a second per host, retries on 429 and server errors. Once ISBNdb refuses for its
+    daily quota (403, or 429 after two retries), no more ISBNdb requests are made: the quota file
+    (ISBNDB_QUOTA_FILE) is written so other processes stop too, and the records are left unfetched
+    (not stored as failures), to be fetched on a later run."""
 
     def __init__(self, min_interval_s=1.0, src=None):
         self.src = src or V  # a sources module: url(), ACCEPT
@@ -71,6 +84,9 @@ class Fetcher:
         host = urlparse(u).netloc
         accept = getattr(self.src, "ACCEPT", {}).get(scheme) or V.ACCEPT.get(scheme, "application/json")
         headers = {"Accept": accept}
+        qf = isbndb_quota_file() if host == ISBNDB_HOST else None
+        if qf and qf.exists():
+            return u, None, None
         for attempt in range(4):
             wait = self.last.get(host, 0) + self.gap - time.monotonic()
             if wait > 0:
@@ -92,6 +108,9 @@ class Fetcher:
                     return u, 200, r.json()
                 except ValueError:
                     return u, 502, None
+            if qf and (r.status_code == 403 or (r.status_code == 429 and attempt >= 2)):
+                qf.write_text(f"{now()} {r.status_code} {r.text[:200]}\n")
+                return u, None, None
             time.sleep(10 * (attempt + 1))
         return u, None, None
 

@@ -30,7 +30,7 @@ capella:
     core: [works, lists, appearances, aliases, authors, author_ids, editions]
     # decisions: rulings that every build applies; upstream: proposed
     # corrections to the sources, sent only after review.
-    ops: [isbn_verdicts, review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream]
+    ops: [isbn_verdicts, review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream, runs]
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     # embodiment: work -> edition; authorship: work or edition -> author, as each source says
@@ -41,6 +41,9 @@ capella:
     # Current-state marts for consumers: each hub's identity and current values.
     mart: [works_current, authors_current]
   indexes:
+    - name: runs_by_status
+      keyspace: ops.runs
+      definition: CREATE INDEX runs_by_status ON booklist.ops.runs(type, status, finished_at)
     - name: master_v2_by_tab
       keyspace: raw.master_v2
       definition: CREATE INDEX master_v2_by_tab ON booklist.`raw`.master_v2(tab)

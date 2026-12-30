@@ -721,3 +721,24 @@ for 1,883; no birth date for 639; 121 display names differ from our lists'
 (mostly initials, accents and Mc/Mac capitals). 18 Wikidata items are
 claimed by two hubs: duplicate hubs for one person (typos, name forms) and
 a few wrong links (a translator or relative's item).
+
+### Batch runner for authors, works and editions (2026-12-30)
+
+```sh
+python pipelines/run_authors.py --work-dir DIR [--limit N] [--max-isbns 600] [--retry-partial]
+python pipelines/run_authors.py --status
+```
+
+Runs, per author (most works first): `author_xref`, `work_xref`,
+`isbn_arbiter`, `edition_hub`, `bv_editions`, `bv_work_names`; then
+`bv_works --all` and `bv_authors` once at the end. Progress in `ops.runs`
+(`author_build:<author_id>`: done, partial, deferred, failed), so a run
+resumes where the last stopped; logs per author in DIR/logs.
+
+ISBNdb allows 5,000 requests a day and is asked one ISBN at a time. Before
+an author runs, its works' Open Library edition lists are fetched (cached
+for work_xref) and their ISBNs counted; an author over `--max-isbns` is
+deferred (a classic with hundreds of editions), to run by name when wanted.
+When ISBNdb refuses for its quota, the shared fetcher writes
+DIR/isbndb_quota and every step stops asking it; the current author is
+marked partial and the runner stops.
