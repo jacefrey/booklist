@@ -30,7 +30,7 @@ import unicodedata
 
 from f.booklist import work_sources as W
 
-RULE, VERSION = "edition_names", 1
+RULE, VERSION = "edition_names", 2
 WEIGHT = {"lccat": 3, "openlibrary": 1, "isbndb": 1, "wikidata": 1}
 LIBRARY = {"lccat"}
 
@@ -214,6 +214,13 @@ def run_on_genre(t):
     return (m.group(1).strip(), m.group(2)) if m and len(m.group(1).split()) >= 2 else (t, None)
 
 
+def split_volume(t):
+    """"Болезнь Портного Профессор желания ; Прощай, Коламбус": in catalogue punctuation " ; " separates
+    the titles of different works in one volume. Returns (first title, [the others])."""
+    bits = [b.strip() for b in re.split(r"\s+;\s+", t or "") if b.strip()]
+    return (bits[0], bits[1:]) if len(bits) > 1 else (t, [])
+
+
 def split_subtitle(t):
     """A flat title "Main: subtitle" or "Main : subtitle" as (main, subtitle)."""
     m = re.match(r"^(.+?)\s*:\s+(.+)$", t or "")
@@ -245,8 +252,9 @@ def from_marc(tp):
         b, parallel = bits[0], [isbd_end(x) for x in bits[1:] if isbd_end(x)]
     if a.rstrip().endswith("=") and b:  # "$a Title = $b Parallel title"
         parallel, b = [isbd_end(b)], ""
-    title, alt = split_alternative(isbd_end(a))
-    out = {"title_proper": title, "subtitle": isbd_end(b) or None, "part_number": n[0] if n else None,
+    title, also = split_volume(isbd_end(a))
+    title, alt = split_alternative(title)
+    out = {"title_proper": title, "with_titles": also, "subtitle": isbd_end(b) or None, "part_number": n[0] if n else None,
            "part_name": p[0] if p else None, "alternative_title": alt, "parallel_titles": parallel,
            "nonfiling": f.get("nonfiling") or 0, "responsibility": isbd_end(c_) or None, "cleaned": []}
     u = tp.get("uniform")
@@ -296,6 +304,7 @@ def parts(member, author_names, lang=None):
             main, s2 = split_subtitle(long_)
             if match_key(main, lang) == match_key(title, lang) and s2:
                 sub = sub or s2
+        title, also = split_volume(title)
         if not sub and title:
             title, sub = split_subtitle(title)
         if not sub and title:
@@ -304,7 +313,7 @@ def parts(member, author_names, lang=None):
                 notes.append(f"read \"{sub}\" as a subtitle")
         sub, n3 = clean(sub, author_names, lang) if sub else (None, [])
         title, alt = split_alternative(title)
-        out = {"title_proper": title, "subtitle": sub, "part_number": None, "part_name": None,
+        out = {"title_proper": title, "with_titles": also, "subtitle": sub, "part_number": None, "part_name": None,
                "alternative_title": alt, "parallel_titles": [], "nonfiling": 0, "responsibility": None,
                "cleaned": notes + n3, "variants": [], "translators": [], "languages": [], "original_languages": []}
     langs = out.get("languages") or [lang_code(x) for x in (r.get("language") or []) if lang_code(x)]
@@ -496,6 +505,8 @@ def name(ed, author_names):
         "part_number": top.get("part_number"), "part_name": top.get("part_name"),
         "alternative_title": top.get("alternative_title"),
         "parallel_titles": sorted({t for p in ps for t in p.get("parallel_titles") or []}),
+        # other works in the same volume (an omnibus): from the chosen record
+        "with_titles": top.get("with_titles") or [],
         "full_title": full, "sort_title": sort_title, "match_key": key, "casing": casing(top["title_proper"]),
         "uniform_title": uniform, "translation_of": translation_of, "translated": translated,
         "original_title": (uniform["title"] if uniform and uniform["kind"] == "work" and translated else

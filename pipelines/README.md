@@ -590,3 +590,35 @@ translations identified; 8 where the records still disagree (typos such as
 language (no ISBN and no language in any record). Versions follow the
 satellite convention (`v:<edition uuid>:<load time>:<hashdiff>`,
 `cur:<edition uuid>`); a rerun adds none.
+
+### Work names (2026-12-30)
+
+```sh
+python pipelines/bv_work_names.py --author "Philip Roth" [--dry-run] [--review FILE]
+```
+
+`bv.work_names` holds all of a work's names in one versioned record, built
+from its editions' names (`bv.edition_names`, so run `bv_editions.py`
+first), each edition counting once. Rules in
+`windmill/f/booklist/work_names.py`. Editions are grouped into names by
+language, script and match key. Each name has its title proper, a subtitle
+(only one carried by more than half its editions, or by half when library
+records give it), the subtitles seen with their kind and counts, sort title,
+match key, romanised forms, editions and library editions, first and last
+year, other languages that use it, translators, the sources that give the
+same name (Wikidata's label and original title, our lists' title), and flags
+(a generic title; a key another of the author's works shares).
+
+Roles follow the work's original language (Wikidata's P407; else what its
+translated editions name; else its earliest edition's language): original
+and original_variant; english and english_variant for a work not written in
+English; translation and translation_variant in each other language;
+source_only for a name only Wikidata or our lists give. The name with the
+most editions in a language is preferred there. A name that is another
+plus more words is read as that name with a subtitle ("Goodbye, Columbus and
+Five Short Stories"). An edition with no known language whose title is the
+work's own counts toward the original, marked as assumed. Editions keeping
+the work's title in another language count toward it, as used there.
+
+First run (Danticat 6 works, Roth 15): 99 names in 15 languages. Step 3
+(open) points the work title satellite at these names.
