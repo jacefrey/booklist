@@ -52,8 +52,8 @@ import requests
 from f.booklist import booklist_common as C
 from f.booklist import vault_sources as V
 
-RULES = {"author_name": ("bv_authors.name", 1), "author_life": ("bv_authors.life", 2),
-         "author_ids": ("bv_authors.ids", 1)}  # author_ids also gives wikidata_shared_with
+RULES = {"author_name": ("bv_authors.name", 2), "author_life": ("bv_authors.life", 3),
+         "author_ids": ("bv_authors.ids", 2)}  # author_ids also gives wikidata_shared_with
 PARTICLES = {"de", "del", "della", "der", "di", "da", "du", "des", "la", "le", "van", "von", "ten", "ter", "zu",
              "dos", "das", "y", "bin", "ibn", "al", "el", "st.", "mac"}
 SUFFIX = re.compile(r"^(jr\.?|sr\.?|ii|iii|iv|phd|md)$", re.I)
@@ -113,7 +113,7 @@ def same_person_name(ours, theirs):
 def fuller(ours, theirs):
     """theirs is ours with middle names added ("Vladimir Vladimirovich Nabokov"); initials don't count."""
     a, b = fold(ours), fold(theirs)
-    return len(b) > len(a) and b[0] == a[0] and b[-1] == a[-1] and set(a) <= set(b) and \
+    return bool(a) and len(b) > len(a) and b[0] == a[0] and b[-1] == a[-1] and set(a) <= set(b) and \
         any(len(w) > 1 for w in set(b) - set(a))
 
 
@@ -227,7 +227,52 @@ def wikidata(qids, http):
                 d = wd_date(r.get(f), r.get(p))
                 if d and d not in a[f]:
                     a[f].append(d)
+    names_q = """SELECT ?a ?n WHERE { VALUES ?a { %s }
+  { ?a rdfs:label ?n FILTER(LANG(?n) IN ("en", "mul")) } UNION { ?a skos:altLabel ?n FILTER(LANG(?n) IN ("en", "mul")) } }"""
+    for n in range(0, len(qids), 100):
+        chunk = qids[n:n + 100]
+        name = f"bv-author-names:{C.digest(chunk + [names_q])}"
+        rows = C.sparql(q, name, names_q % " ".join(f"wd:{x}" for x in chunk), http, _wdq_rule)
+        inputs.append(f"wdq:{name}")
+        for r in rows:
+            a = out.get(r["a"].rsplit("/", 1)[-1])
+            if a is not None:
+                a.setdefault("names", set()).add(r["n"])
     return out, inputs
+
+
+def same_person(ours, theirs):
+    """A looser test than same_person_name, for whether a Wikidata item is our author at all (not for
+    choosing a display name): the words in either order ("She Lao"), an initial for a word ("Richard B.
+    Sheridan"), "Jr." dropped, a surname a letter or two off ("Arthur Ransom"), or the end of a longer
+    name ("Machado de Assis")."""
+    a = [w for w in fold(ours) if not SUFFIX.match(w)]
+    b = [w for w in fold(theirs) if not SUFFIX.match(w)]
+    if not a or not b:
+        return False
+    if same_person_name(ours, theirs) or sorted(a) == sorted(b) or "".join(a) == "".join(b):
+        return True
+    short, long_ = sorted((a, b), key=len)
+    if len(short) >= 2 and long_[-len(short):] == short:
+        return True
+    if SequenceMatcher(None, a[-1], b[-1]).ratio() < 0.8 or a[0][:1] != b[0][:1]:
+        return False
+    def like(x, y):  # the same word, an initial for it, or a letter or two off ("Harriet", "Harriette")
+        return x == y or (x[:1] == y[:1] and min(len(x), len(y)) == 1) or SequenceMatcher(None, x, y).ratio() >= 0.8
+    if not like(a[0], b[0]):
+        return False
+    mid_a, mid_b = a[1:-1], b[1:-1]
+    return all(any(like(x, y) for y in mid_b) for x in mid_a) or all(any(like(x, y) for y in mid_a) for x in mid_b)
+
+
+def names_match(ours, item):
+    """One of the Wikidata item's names (label or aliases) is our name (or one of the names in a combined
+    entry, "Amiri Baraka/Leroi Jones"). An item with no English name can't be checked, and passes."""
+    theirs = (item.get("names") or set()) | ({item["label"]} if item.get("label") else set())
+    if not theirs:
+        return True
+    parts = [p for p in re.split(r"\s*/\s*|\s+and\s+|\s*&\s*", str(ours or ""), flags=re.I) if p.strip()]
+    return any(same_person(p, n) for p in parts or [ours] for n in theirs)
 
 
 # ---------------------------------------------------------------- rules
@@ -337,7 +382,7 @@ def life_sat(a, g, wd, qid):
     return out
 
 
-def ids_sat(a, g, xw, shared=None, unused=False):
+def ids_sat(a, g, xw, shared=None, unused=False, mismatch=None):
     good, bad = {}, {}
     for r in xw:
         if r["source"] == "openlibrary" and r.get("role") == "duplicate":
@@ -361,6 +406,11 @@ def ids_sat(a, g, xw, shared=None, unused=False):
                                       "link" + ("; its facts are not used here: our name is not the item's"
                                                 if unused else "")) if shared \
         else none("no other author has its Wikidata item")
+    out["wikidata_name_mismatch"] = val({"item": mismatch[0], "label": mismatch[1]}, "comparison", f"wikidata:{mismatch[0]}",
+                                        [f"wikidata:{mismatch[0]}"],
+                                        "none of the item's names (label, aliases) is ours: possibly another person; "
+                                        "its dates and description are not used, to review") if mismatch \
+        else none("the item's names include ours, or no item")
     return out
 
 
@@ -458,6 +508,11 @@ def refresh(author_ids=None, dry=False, quiet=False):
                 if not (label and (same_person_name(names[aid], label) or fold(names[aid]) == fold(label)
                                    or fuller(names[aid], label) or fuller(label, names[aid]))):
                     del qid[aid]  # its name is not the item's: don't take the item's facts
+    mismatch = {}
+    for aid, x in list(qid.items()):
+        if aid not in golden and wd.get(x) and not names_match(names[aid], wd[x]):
+            mismatch[aid] = (x, wd[x].get("label"))
+            del qid[aid]  # likely a link to another person: its dates and description are not used
     sats = {s: {} for s in RULES}
     for a in authors:
         aid, g = a["id"], golden.get(a["id"])
@@ -466,15 +521,16 @@ def refresh(author_ids=None, dry=False, quiet=False):
         inp = inputs if x else []
         sats["author_name"][aid] = (name_sat(a, g, w, x, dec.get(aid)), inp)
         sats["author_life"][aid] = (life_sat(a, g, w, x), inp)
-        sats["author_ids"][aid] = (ids_sat(a, g, xw.get(aid, []), shared.get(aid), aid in shared and aid not in qid),
-                                   [])
+        sats["author_ids"][aid] = (ids_sat(a, g, xw.get(aid, []), shared.get(aid),
+                                           aid in shared and aid not in qid, mismatch.get(aid)), [])
     absent = {}
     for per in sats.values():
         for values, _ in per.values():
             for k, v in values.items():
                 if v["value"] in (None, [], {}):
                     absent[k] = absent.get(k, 0) + 1
-    say(f"{len(authors)} authors; golden record for {len(golden)}; one Wikidata item for {len(qid)}")
+    say(f"{len(authors)} authors; golden record for {len(golden)}; one usable Wikidata item for {len(qid)}; "
+        f"{len(mismatch)} items whose names are not ours")
     say("absent (null with a reason):", ", ".join(f"{k} {n}" for k, n in sorted(absent.items())))
     versions = write(sats, dry)
     rows = mart(authors, dry)

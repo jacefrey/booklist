@@ -697,6 +697,13 @@ apply_decisions flow runs it last, after bv_works):
   non-conflicting rows), ids_conflicting, and wikidata_shared_with: other
   author hubs claiming the same Wikidata item. A shared item's facts are
   used only by a hub whose name matches the item's label.
+- A Wikidata item is our author only if one of its English names (label or
+  aliases, so pen names count) matches ours, loosely: words in either order,
+  initials, "Jr." dropped, a letter or two off, the end of a longer name, or
+  either half of a combined entry ("X/Y", "X and Y"). Otherwise its dates
+  and description are not used and `wikidata_name_mismatch` records it for
+  review (5 at the first run: links to another person, and one entry naming
+  two authors). Reviewed (golden) authors are not checked.
 
 First run (2,449 authors): golden record for 74, one usable Wikidata item
 for 1,883; no birth date for 639; 121 display names differ from our lists'
