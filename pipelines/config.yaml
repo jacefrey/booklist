@@ -274,5 +274,9 @@ windmill:
   secret_variables:
     - path: f/booklist/isbndb_key
       description: ISBNdb REST API key (sent as the Authorization header)
+    - path: f/booklist/capella_api_key
+      description: >-
+        Capella Management API key for turning the cluster on and off
+        (capella_cluster script); Project Owner on the booklist project
   # Scripts, flows and schedules are read from windmill/ (wmill sync layout).
   source_dir: windmill

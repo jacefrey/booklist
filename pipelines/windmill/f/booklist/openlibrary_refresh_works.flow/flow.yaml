@@ -1,12 +1,25 @@
-# Monthly: re-check the works whose Open Library data is oldest. The batch
+# Monthly: re-check the works whose Open Library data is oldest, waking the
+# cluster for it (about 10 more minutes and 3 executions when it's off). The batch
 # costs about one Windmill execution per second of fetching (one request a
 # second by default) plus a few for the Capella steps.
 summary: Open Library - refresh oldest works
 description: >-
-  Finds the works in core.works checked longest ago and passes them to
-  openlibrary_fetch_works as one batch.
+  Wakes the Capella cluster if it's off, finds the works in core.works
+  checked longest ago and passes them to openlibrary_fetch_works as one
+  batch, then puts the cluster back as it was (backed up and turned off
+  again if it was off), also when a step fails.
 value:
   modules:
+    - id: wake
+      summary: Turn the Capella cluster on if it's off
+      value:
+        type: script
+        path: f/booklist/capella_cluster
+        input_transforms:
+          action:
+            type: static
+            value: wake
+
     - id: due
       summary: Works due for a re-check
       value:
@@ -42,6 +55,34 @@ value:
           min_interval_s:
             type: javascript
             expr: flow_input.min_interval_s
+
+    - id: restore
+      summary: Put the cluster back as it was
+      value:
+        type: script
+        path: f/booklist/capella_cluster
+        input_transforms:
+          action:
+            type: static
+            value: restore
+          was:
+            type: javascript
+            expr: results.wake.was
+
+  # On a failed step: the cluster still goes back to how it was.
+  failure_module:
+    id: failure
+    summary: Put the cluster back as it was
+    value:
+      type: script
+      path: f/booklist/capella_cluster
+      input_transforms:
+        action:
+          type: static
+          value: restore
+        was:
+          type: javascript
+          expr: 'results.wake ? results.wake.was : ""'
 
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema

@@ -765,6 +765,12 @@ full backup on Sunday with daily incrementals, kept 30 days. Scheduled
 backups only run while the cluster is on; `cluster.py off` takes one first.
 Capella keeps a cluster off for at most 30 days.
 
-Windmill's monthly refresh (03:17 UTC on the 1st) needs the cluster on; it
-fails if the cluster is off then. Waking the cluster from Windmill needs the
-Management API key there: not done yet.
+Windmill's monthly refresh (03:17 UTC on the 1st) wakes the cluster itself:
+its first step (`f/booklist/capella_cluster`, action `wake`) turns the
+cluster on if it's off and records how it was; its last step (`restore`),
+and the flow's failure handler, put it back as it was, taking a backup
+before turning it off again. That costs 2 executions and about 10 minutes
+when the cluster was off. The script needs a Capella Management API key
+(Project Owner on the booklist project is enough) in the Windmill secret
+variable `f/booklist/capella_api_key`, which deploy.py creates with a
+placeholder; the key is pasted in Windmill once, by hand.
