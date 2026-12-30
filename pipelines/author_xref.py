@@ -71,7 +71,8 @@ class Fetcher:
     """One request a second per host, retries on 429 and server errors. Once ISBNdb refuses for its
     daily quota (403, or 429 after two retries), no more ISBNdb requests are made: the quota file
     (ISBNDB_QUOTA_FILE) is written so other processes stop too, and the records are left unfetched
-    (not stored as failures), to be fetched on a later run."""
+    (not stored as failures), to be fetched on a later run. ISBNDB_OFF=1 skips ISBNdb the same way
+    from the start: records already stored are still used, none are fetched."""
 
     def __init__(self, min_interval_s=1.0, src=None):
         self.src = src or V  # a sources module: url(), ACCEPT
@@ -85,7 +86,7 @@ class Fetcher:
         accept = getattr(self.src, "ACCEPT", {}).get(scheme) or V.ACCEPT.get(scheme, "application/json")
         headers = {"Accept": accept}
         qf = isbndb_quota_file() if host == ISBNDB_HOST else None
-        if qf and qf.exists():
+        if (qf and qf.exists()) or (host == ISBNDB_HOST and os.environ.get("ISBNDB_OFF")):
             return u, None, None
         for attempt in range(4):
             wait = self.last.get(host, 0) + self.gap - time.monotonic()

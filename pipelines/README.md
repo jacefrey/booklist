@@ -774,3 +774,25 @@ when the cluster was off. The script needs a Capella Management API key
 (Project Owner on the booklist project is enough; its secret, not its ID) in the Windmill secret
 variable `f/booklist/capella_api_key`, which deploy.py creates with a
 placeholder; the key is pasted in Windmill once, by hand.
+
+### Two phases: everything without ISBNdb, then ISBNdb where it adds something (2026-12-30)
+
+ISBNdb never creates an edition: editions come from Open Library's edition
+records (and Wikidata's), and ISBNdb is asked by their ISBNs as one more
+witness. On the first 34 authors (6,363 editions) it supplied 97% of format
+values, 25% of page counts, 18% of languages and 2–3% of titles, years and
+publishers. Its quota counts every ISBN, bulk requests included, so it
+can't be stretched; the LC catalogue costs as much time per ISBN but had a
+record for only 9% of editions.
+
+```sh
+python pipelines/run_authors.py --work-dir DIR --no-isbndb      # phase 1: all authors, no ISBNdb
+python pipelines/isbndb_backfill.py --work-dir DIR [--limit N]   # phase 2: daily, after 00:00 UTC
+python pipelines/isbndb_backfill.py --work-dir DIR fetch --dry-run
+```
+
+Phase 1 marks authors no_isbndb (nobody is deferred). Phase 2 asks ISBNdb
+about one ISBN per edition that still lacks format, pages or language, most
+listed works first, then rebuilds those authors' editions from the stored
+records; an author with nothing left to ask becomes done. `ISBNDB_OFF=1`
+makes every step skip ISBNdb (stored records are still used).

@@ -13,6 +13,10 @@ For each author, in order (most works first, then name), runs:
   6. bv_work_names.py work names (bv.work_names)
 and, when the run ends (or stops), bv_works.py --all and bv_authors.py, once.
 
+Two phases: --no-isbndb runs every author with all sources but ISBNdb
+(status no_isbndb); isbndb_backfill.py then adds ISBNdb, one ISBN per
+edition, where an edition lacks what only ISBNdb tends to give.
+
 Progress is kept in ops.runs (key author_build:<author_id>): status done,
 partial (ISBNdb's daily quota ran out during the author: rerun with
 --retry-partial once it resets), deferred (its works have more ISBNs on
@@ -136,6 +140,9 @@ def main():
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--max-isbns", type=int, default=600,
                     help="set aside (status deferred) authors whose works have more ISBNs than this")
+    ap.add_argument("--no-isbndb", action="store_true",
+                    help="phase 1: every source but ISBNdb (records already stored are used); authors end as "
+                         "no_isbndb, no author is deferred, and the quota never stops the run")
     ap.add_argument("--wake", action="store_true", help="turn the Capella cluster on first if it's off")
     ap.add_argument("--off-when-done", action="store_true",
                     help="turn the cluster off (after a backup) when the run ends because ISBNdb's quota is used up "
@@ -155,9 +162,14 @@ def main():
         (d / sub).mkdir(parents=True, exist_ok=True)
     quota = d / "isbndb_quota"
     env = {**os.environ, "ISBNDB_QUOTA_FILE": str(quota)}
+    if args.no_isbndb:
+        env["ISBNDB_OFF"] = os.environ["ISBNDB_OFF"] = "1"
     authors, state = queue(args.author)
-    todo = [a for a in authors if state.get(a["id"]) not in ("done",)
-            and (args.retry_partial or args.author or state.get(a["id"]) not in ("partial", "failed", "deferred"))]
+    if args.no_isbndb:  # everyone without ISBNdb data yet; partial authors already have the rest
+        todo = [a for a in authors if args.author or state.get(a["id"]) not in ("done", "no_isbndb", "partial")]
+    else:
+        todo = [a for a in authors if state.get(a["id"]) not in ("done",)
+                and (args.retry_partial or args.author or state.get(a["id"]) not in ("partial", "failed", "deferred"))]
     fetcher = AX.Fetcher(src=W)
     print(f"{len(authors)} authors; {sum(1 for s in state.values() if s == 'done')} done; {len(todo)} to run",
           flush=True)
@@ -166,7 +178,7 @@ def main():
         for a in todo:
             if args.limit and ran >= args.limit:
                 break
-            if quota.exists():
+            if quota.exists() and not args.no_isbndb:
                 print(f"ISBNdb quota used up ({quota.read_text().strip()}): stopping", flush=True)
                 finished = True
                 break
@@ -175,14 +187,14 @@ def main():
                     "started_at": AX.now()}
             n_isbn, n_ol = estimate(a, fetcher)
             base["isbns_estimated"] = n_isbn
-            if n_isbn > args.max_isbns and not args.author:
+            if n_isbn > args.max_isbns and not args.author and not args.no_isbndb:
                 save(a["id"], {**base, "status": "deferred", "finished_at": AX.now(),
                                "error": f"{n_isbn} ISBNs on Open Library for {n_ol} works: over --max-isbns"})
                 print(f"     deferred {n_isbn:5} ISBNs  {a['name']}", flush=True)
                 continue
             save(a["id"], {**base, "status": "running"})
             done, err, tail = run_steps(a, d, env, STEPS)
-            st = "failed" if err else "partial" if quota.exists() else "done"
+            st = "failed" if err else "no_isbndb" if args.no_isbndb else "partial" if quota.exists() else "done"
             save(a["id"], {**base, "status": st, "steps": done, "error": err, "tail": tail,
                            "finished_at": AX.now(), "seconds": round(time.time() - t0)})
             ran += 1
@@ -191,7 +203,7 @@ def main():
                   flush=True)
         else:
             finished = not args.limit or ran < args.limit
-        finished = finished or quota.exists()
+        finished = finished or (quota.exists() and not args.no_isbndb)
     finally:
         if ran and not args.no_satellites:
             print("computed satellites for works and authors ...", flush=True)
