@@ -23,7 +23,9 @@ and the publisher's registrant prefix).
 Every parser returns plain attributes (see `work()` and `edition()`), plus
 `links`: identifiers the record says it is the same as, or is related to.
 """
+import html
 import re
+import unicodedata
 from urllib.parse import quote
 
 from f.booklist import vault_sources as V
@@ -375,6 +377,45 @@ def marc(rec, tag):
     return out
 
 
+def marc_fields(rec, tag):
+    """[(ind1, ind2, [(code, value)])] for a datafield tag, values unescaped and in NFC."""
+    out = []
+    for i1, i2, f in re.findall(rf'<datafield[^>]*tag="{tag}"[^>]*?ind1="(.)"[^>]*?ind2="(.)"[^>]*>(.*?)</datafield>',
+                                rec, re.S):
+        out.append((i1, i2, [(c, unicodedata.normalize("NFC", html.unescape(re.sub(r"\s+", " ", v).strip())))
+                             for c, v in re.findall(r'<subfield code="(\w)">(.*?)</subfield>', f, re.S)]))
+    return out
+
+
+def title_parts(rec):
+    """The title fields of a MARC record, as recorded (ISBD punctuation kept; edition_names.py reads it):
+    245 (title statement, with its non-filing count), 240/130 (uniform title), 246 (variant titles),
+    041 (languages: $a text, $h original), the 880 field paired with 245 (title in the original
+    script), and contributors named as translators (700 $e/$4)."""
+    out = {}
+    f245 = marc_fields(rec, "245")
+    if f245:
+        i1, i2, sub = f245[0]
+        out["245"] = {"subfields": sub, "nonfiling": int(i2) if i2.isdigit() else 0}
+    for tag in ("240", "130"):
+        f = marc_fields(rec, tag)
+        if f:
+            out["uniform"] = {"tag": tag, "subfields": f[0][2]}
+            break
+    out["246"] = [{"ind2": i2, "subfields": sub} for i1, i2, sub in marc_fields(rec, "246")]
+    f041 = marc_fields(rec, "041")
+    if f041:
+        out["041"] = {c: [v for c2, v in f041[0][2] if c2 == c] for c in {c for c, _ in f041[0][2]}}
+    for i1, i2, sub in marc_fields(rec, "880"):
+        link = dict(sub).get("6", "")
+        if link.startswith("245"):
+            out["880_245"] = {"subfields": [(c, v) for c, v in sub if c != "6"], "nonfiling": int(i2) if i2.isdigit() else 0}
+    out["translators"] = [V.direct_order(dict(sub).get("a", "").rstrip(",. "))
+                          for i1, i2, sub in marc_fields(rec, "700")
+                          if any(c in ("e", "4") and v.lower().startswith(("transl", "trl")) for c, v in sub)]
+    return out
+
+
 def control(rec, tag):
     m = re.search(rf'<controlfield tag="{tag}">(.*?)</controlfield>', rec, re.S)
     return m.group(1) if m else ""
@@ -408,6 +449,7 @@ def parse_lccat(xml, isbn=None):
     a["edition"] = next((norm(v) for f in marc(pick, "250") for c, v in f if c == "a"), None)
     a["lccn"] = [v.strip() for f in marc(pick, "010") for c, v in f if c == "a"]
     a["oclc"] = [re.sub(r"\D", "", v) for f in marc(pick, "035") for c, v in f if c == "a" and "OCoLC" in v]
+    a["title_parts"] = title_parts(pick)
     return a
 
 

@@ -546,3 +546,47 @@ attributes stay as they were, read only as the `booklist_v2` source.
 Windmill flows that match on identity (Open Library IDs, author IDs) still
 read `core.works`.
 
+
+### Edition names (2026-12-30)
+
+```sh
+python pipelines/bv_editions.py --author "Philip Roth" [--dry-run] [--review FILE]
+```
+
+`bv.edition_names` holds, for each edition in an author's edition hub, the
+edition's name as its records give it (rules in
+`windmill/f/booklist/edition_names.py`; the LC parser in `work_sources.py`
+now also returns the MARC title fields):
+
+- the parts of the title: title proper (245 `$a`), subtitle (`$b`) and what
+  kind it is (part of the title, a genre word such as "a novel" or "Roman",
+  or an edition note), part number and name, alternative and parallel
+  titles, variant titles (246);
+- language and script; for a language written in another script, the title
+  in that script (from the record, or LC's 880 field) with the romanised form
+  beside it, or a flag when only a romanised form is known;
+- translation: the uniform title (240: "Everyman. Spanish"), the original's
+  language (041 `$h`), translators (700 `$e`, or the statement of
+  responsibility); a 240 that is a collective heading ("Short stories.
+  Selections") is kept as such, never as the work's title;
+- sort title (LC's non-filing count, else the language's articles), match key
+  (no case, accents, punctuation, spaces or leading article), and each source
+  record's reading with what cleaning changed.
+
+Library records are read by structure. Retail and Open Library titles are
+cleaned of bracketed series and edition notes, an appended author name,
+"/ druk 1", proof notes, inverted articles and missing spaces; a title that
+is another record's title plus more words ("The Farming of Bones A Novel",
+"Operation Shylock. Ein Bekenntnis") is read as that title with a subtitle.
+The edition's name is the heaviest group of records by match key (a library
+record weighs 3, others 1); its written form keeps a library record's words,
+the leading article and accents, in title case for English and sentence case
+for other languages. The language is the records' vote, with the ISBN's
+registration group as one vote (978-0 and 978-1 count as English).
+
+First run (Danticat and Roth, 401 editions): every edition named; 32
+translations identified; 8 where the records still disagree (typos such as
+"PUSH, BLIKK, MINNE", or a retail record of another book); 9 with no
+language (no ISBN and no language in any record). Versions follow the
+satellite convention (`v:<edition uuid>:<load time>:<hashdiff>`,
+`cur:<edition uuid>`); a rerun adds none.

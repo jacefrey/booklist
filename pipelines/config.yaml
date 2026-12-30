@@ -37,7 +37,7 @@ capella:
     vault: [identifier, response, same_as, represents, golden, embodiment, authorship, composition]
     # Business Vault: computed satellites on the hubs (bv_works.py), one per rule
     # family, insert-only versions (v:<hub>:<hashdiff>) and a cur:<hub> pointer.
-    bv: [work_title, work_publication, work_form, work_language]
+    bv: [work_title, work_publication, work_form, work_language, edition_names]
     # Current-state marts for consumers: each hub's identity and current values.
     mart: [works_current]
   indexes:
