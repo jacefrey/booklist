@@ -647,3 +647,23 @@ name in that language over Wikidata's P1476.
 
 First run: 21 works take their title from the editions, 914 have our lists'
 title case put right, 3,230 are unchanged.
+
+### Part editions (2026-12-30)
+
+```sh
+python pipelines/part_editions.py --author "Philip Roth"
+python pipelines/part_editions.py confirm --edition EDITION_ID [--part wikidata:Q...] --reason "..."
+python pipelines/part_editions.py reject --edition EDITION_ID --reason "..."
+```
+
+A collection shares its title with one of its parts (Goodbye, Columbus), so
+an edition of the part alone is matched to the collection by title. Rules in
+`windmill/f/booklist/part_editions.py`: for a work with three or more printed
+editions giving a page count, a printed edition under half the median is a
+candidate part edition (naming the part whose title it carries, when the
+work's Wikidata parts are known); under 20 pages is a page count that looks
+wrong. Audio and e-books are not judged. The owner confirms or rejects each
+(kind `edition_part`, key `edition_part:<edition_id>`); decided editions
+leave the listing, and confirmed ones no longer count toward the work's
+names. They stay in the collection's edition hub until part works get hubs
+of their own.

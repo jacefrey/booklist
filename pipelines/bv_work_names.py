@@ -4,7 +4,8 @@
     python pipelines/bv_work_names.py --author "Philip Roth" [--dry-run] [--review FILE]
 
 Reads the author's edition name records (bv.edition_names, so run
-bv_editions.py first), the editions' years (vault.golden), and the work
+bv_editions.py first; editions confirmed as holding only part of their work,
+by part_editions.py, are left out), the editions' years (vault.golden), and the work
 title satellite's sources (our lists' title, Wikidata's label and original
 title). Rules in windmill/f/booklist/work_names.py.
 
@@ -43,15 +44,20 @@ def inputs(author_id):
     works = q("SELECT m.work_id AS id, m.original_language, m.versions.work_title AS tv "
               "FROM booklist.mart.works_current AS m WHERE m.author_id = $a", {"a": author_id})
     ed_ids = q("SELECT RAW META(c).id FROM booklist.core.editions AS c WHERE c.author_id = $a", {"a": author_id})
+    # editions the owner confirmed hold only part of their work (part_editions.py) do not count
+    parts = {r["k"].split(":", 1)[1] for r in by_keys("ops.decisions", [f"edition_part:{i}" for i in ed_ids],
+                                                       "META(c).id AS k, c.status")
+             if r["status"] == "accepted"}
+    ed_ids = [i for i in ed_ids if i not in parts]
     cur = by_keys("bv.edition_names", [f"cur:{i}" for i in ed_ids], "RAW c.version")
     recs = by_keys("bv.edition_names", cur, "RAW c.`values`")
     years = {g["edition_id"].split(":", 1)[1]: ((g.get("values") or {}).get("year") or {}).get("value")
              for g in by_keys("vault.golden", [f"edition:{i}" for i in ed_ids])}
     for r in recs:
         r["year"] = years.get(r["edition_id"])
-    tvals = {w["id"]: v for w, v in zip(works, by_keys("bv.work_title", [w["tv"] for w in works], "RAW c.`values`"))}
+    tv = {r["k"]: r["v"] for r in by_keys("bv.work_title", [w["tv"] for w in works], "META(c).id AS k, c.`values` AS v")}
     for w in works:
-        v = tvals.get(w["id"]) or {}
+        v = tv.get(w["tv"]) or {}
         cands = (v.get("display_title") or {}).get("candidates") or []
         w["title"] = next((c["value"] for c in cands if c["source"] == "booklist_v2"), None)
         w["witnesses"] = [{"source": "booklist_v2", "title": c["value"], "language": None, "evidence": c["evidence"]}
