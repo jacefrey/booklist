@@ -91,7 +91,7 @@ def main():
             problems.append(f"{c}: no page ({rec['status'] if rec else 'failed'})")
             continue
         try:
-            listed = (reader.parse_cycle(rec["text"], src, c) if hasattr(reader, "parse_cycle")
+            listed = (reader.parse_cycle(rec["text"], src, c, ident) if hasattr(reader, "parse_cycle")
                       else reader.parse(rec["text"]))
         except ValueError as e:
             problems.append(f"{c}: {e}")
@@ -105,7 +105,8 @@ def main():
                 "category_id": cid, "cycle": c, "stage": x["stage"], "title": x["title"], "author": x.get("author"),
                 "item": x["item"], "book_id": x.get("book_id"), "author_id": x.get("author_id"),
                 "url": rec["url"], "response": rec["response"], "fetched_at": rec["fetched_at"],
-                "work_id": wid, "matched_by": how})
+                "work_id": wid, "matched_by": how,
+                **{k: x[k] for k in ("before_result", "as_listed", "publisher", "label", "erratum") if x.get(k)}})
 
     evidence, findings, counts = AC.compare(src["id"], claims, ours, covered, src.get("stages"))
     for f in findings:

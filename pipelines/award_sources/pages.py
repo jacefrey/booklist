@@ -35,8 +35,20 @@ class Fetcher:
         self.last = time.time()
         if r.status_code not in (200, 404):
             return None, None, r.url, {}
-        return r.status_code, (r.text if r.status_code == 200 else None), r.url, \
-            {k.lower(): v for k, v in r.headers.items()}
+        headers = {k.lower(): v for k, v in r.headers.items()}
+        text = r.text if r.status_code == 200 else None
+        if text is not None and "pdf" in headers.get("content-type", ""):
+            text = pdf_text(r.content)  # a press release published as a PDF: keep its text
+            headers["x-converted-from"] = "application/pdf (pdftotext -layout)"
+        return r.status_code, text, r.url, headers
+
+
+def pdf_text(data):
+    import subprocess
+    out = subprocess.run(["pdftotext", "-layout", "-", "-"], input=data, capture_output=True, timeout=120)
+    if out.returncode:
+        raise ValueError("pdftotext failed: " + out.stderr.decode(errors="replace")[:200])
+    return out.stdout.decode("utf-8", errors="replace")
 
 
 def load(plan, fetcher, endpoint, max_age_days, stats, on_page=None):

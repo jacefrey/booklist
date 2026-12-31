@@ -192,6 +192,10 @@ awards:
          errata: {"1950": {title: "Through the Valley", author: "Robert Henriques",
                            note: "the winners list gives Along The Valley by Robert Henriquez; the prize's own history page gives Through the Valley by Robert Henriques"},
                   "1942": {author: "Arthur Waley", note: "the winners list spells the translator Whaley"}}}
+      # The university's shortlist announcements (2011-2026; the 2011 cycle's is not online), with
+      # the winner where it announced it; books transcribed in award_sources/jtb_news.yaml.
+      - {id: jtb_news, rank: press, reader: jtb_news, category: fiction, cycles: "2010,2012-2025",
+         stages: [shortlist, winner], crawl_delay: 5, url: null}
 
   kirkus:
     name: Kirkus Prize

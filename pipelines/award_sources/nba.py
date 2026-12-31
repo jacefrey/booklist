@@ -39,7 +39,7 @@ def pages(src, cycles):
              src["url"].format(cycle=c, query=query(src, c))) for c in cycles]
 
 
-def parse_cycle(page, src, cycle):
+def parse_cycle(page, src, cycle, ident=None):
     """parse() for one cycle's page as the registry asks for it: the active category is the
     query's cat (a sub-cat page shows its parent as active), and the registry's exclude list
     for the cycle drops books the page wrongly lists (book slugs)."""

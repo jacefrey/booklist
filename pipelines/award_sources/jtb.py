@@ -68,7 +68,7 @@ def parse(page):
     raise ValueError("use parse_cycle")
 
 
-def parse_cycle(page, src, cycle):
+def parse_cycle(page, src, cycle, ident=None):
     row = lines(page).get(str(cycle))
     if row is None:
         raise ValueError(f"no line for {cycle}")

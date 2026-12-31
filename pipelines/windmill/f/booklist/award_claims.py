@@ -136,7 +136,9 @@ def compare(source, claims, ours, cycles, stages=None):
         theirs = top({x["stage"] for x in cls})
         mine = our_wc.get((w, c))
         if mine:
-            if top(mine) == theirs:
+            if top(mine) == theirs or (LADDER.get(top(mine), 0) > LADDER.get(theirs, 0)
+                                       and all(x.get("before_result") for x in cls)):
+                # a list published before the result (a shortlist announcement) agrees with a win
                 tally("agrees")
             else:
                 tally("other_stage")

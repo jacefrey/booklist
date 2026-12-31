@@ -281,6 +281,7 @@ cache:
     "web:booker_archive": {max_age_days: 365, not_found_days: 30}  # thebookerprizes.com prize-year pages
     "web:nba_archive": {max_age_days: 365, not_found_days: 30}  # nationalbook.org award-year pages
     "web:jtb_archive": {max_age_days: 365, not_found_days: 30}  # james-tait-black.ed.ac.uk winners
+    "web:jtb_news": {max_age_days: 365, not_found_days: 30}  # the university's shortlist announcements
 
 windmill:
   workspace: booklist-windmill

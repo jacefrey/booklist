@@ -1,0 +1,117 @@
+# The James Tait Black fiction shortlists, transcribed from the University of Edinburgh's own
+# announcements (read by award_sources/jtb_news.py, which checks each title against the saved page).
+# Each announcement names the shortlist for books of the year before; the cycle here is that year,
+# as on the prize's winners list. winner: true marks the book that won (per the prize's winners list,
+# source jtb_archive); only a winners announcement (winner_url, which may be the shortlist page
+# itself) is read as saying so; a shortlist announcement gives every book at shortlist.
+# as_listed: the page's own wording where it differs (a typo or a short title).
+cycles:
+  "2010":
+    url: https://cahss.ed.ac.uk/news-events/news/archive/2011/book-prize-winners
+    winner_url: https://cahss.ed.ac.uk/news-events/news/archive/2011/book-prize-winners
+    books:
+      - {title: "The Thousand Autumns of Jacob de Zoet", author: David Mitchell, as_listed: "The Thousand Autumns of Jacon De Zoet"}
+      - {title: La Rochelle, author: Michael Nath}
+      - {title: The Invisible Bridge, author: Julie Orringer}
+      - {title: The Lotus Eaters, author: Tatjani Soli, winner: true}
+  "2012":
+    url: https://cahss.ed.ac.uk/news-events/news/archive/2013/shortlist-voices-old-new
+    books:
+      - {title: The Panopticon, author: Jenni Fagan}
+      - {title: The Big Music, author: Kirsty Gunn}
+      - {title: Leaving the Atocha Station, author: Ben Lerner}
+      - {title: "The Deadman's Pedal", author: Alan Warner, winner: true}
+  "2013":
+    url: https://cahss.ed.ac.uk/news-events/news/archive/2014/book-prize-shortlist
+    books:
+      - {title: Harvest, author: Jim Crace, winner: true}
+      - {title: Benediction, author: Kent Haruf}
+      - {title: The Flamethrowers, author: Rachel Kushner}
+      - {title: "All the Birds, Singing", author: Evie Wyld}
+  "2014":
+    url: https://festivals.ed.ac.uk/edinburgh-festivals/past-events/2015/james-tait-black
+    winner_url: https://festivals.ed.ac.uk/edinburgh-festivals/past-events/2015/james-tait-black
+    books:
+      - {title: Dear Thief, author: Samantha Harvey}
+      - {title: Fourth of July Creek, author: Smith Henderson}
+      - {title: In the Light of What We Know, author: Zia Haider Rahman, winner: true}
+      - {title: We Are Not Ourselves, author: Matthew Thomas}
+  "2015":
+    url: https://cahss.ed.ac.uk/news-events/news/archive/2016/literary-voices-vie-for-the-uk-s-oldest-book-prize
+    books:
+      - {title: Beatlebone, author: Kevin Barry}
+      - {title: The Wolf Border, author: Sarah Hall}
+      - {title: The First Bad Man, author: Miranda July}
+      - {title: "You Don't Have to Live Like This", author: Benjamin Markovits, winner: true}
+  "2016":
+    url: "https://www.ed.ac.uk/sites/default/files/2024-11/Shortlist%20for%20UKs%20olderst%20book%20prizes%20is%20intriguing%20cultural%20mix%2027/03/2017.pdf"
+    books:
+      - {title: "A Country Road, A Tree", author: Jo Baker}
+      - {title: What Belongs to You, author: Garth Greenwell}
+      - {title: The Lesser Bohemians, author: Eimear McBride, winner: true}
+      - {title: The Sport of Kings, author: C. E. Morgan}
+  "2017":
+    url: https://cahss.ed.ac.uk/news-events/news/current-news/authors-vie-for-uk-s-longest-running-book-prizes
+    books:
+      - {title: American War, author: Omar El Akkad}
+      - {title: White Tears, author: Hari Kunzru}
+      - {title: First Love, author: Gwendoline Riley}
+      - {title: "Attrib. and Other Stories", author: Eley Williams, as_listed: "Attrib", winner: true}
+  "2018":
+    url: https://cahss.ed.ac.uk/news-events/news/current-news/uk-s-oldest-book-awards-captivate-in-100th-year
+    books:
+      - {title: Murmur, author: Will Eaves}
+      - {title: Sight, author: Jessie Greengrass}
+      - {title: Crudo, author: Olivia Laing, winner: true}
+      - {title: Heads of the Colored People, author: Nafissa Thompson-Spires}
+  "2019":
+    url: https://www.ed.ac.uk/news/2020/epic-books-vie-for-uk-s-oldest-literary-prizes
+    books:
+      - {title: "Ducks, Newburyport", author: Lucy Ellmann, winner: true}
+      - {title: Travellers, author: Helon Habila}
+      - {title: Sudden Traveller, author: Sarah Hall}
+      - {title: Girl, author: "Edna O'Brien"}
+  "2020":
+    url: https://www.ed.ac.uk/news/2021/vivid-shortlist-shares-journeys-of-discovery
+    books:
+      - {title: "Alligator & Other Stories", author: Dima Alzayat}
+      - {title: The First Woman, author: Jennifer Nansubuga Makumbi}
+      - {title: "A Children's Bible", author: Lydia Millet}
+      - {title: Lote, author: Shola von Reinhold, winner: true}
+  "2021":
+    url: https://www.ed.ac.uk/news/2022/book-prize-shortlist-shares-inspiring-stories
+    books:
+      - {title: English Magic, author: Uschi Gatward}
+      - {title: Libertie, author: Kaitlyn Greenidge}
+      - {title: A Shock, author: Keith Ridgway, winner: true}
+      - {title: Memorial, author: Bryan Washington}
+  "2022":
+    url: https://www.ed.ac.uk/news/2023/book-prize-shortlist-is-a-time-travelling-feast
+    books:
+      - {title: Bitter Orange Tree, author: Jokha Alharthi}
+      - {title: Demon Copperhead, author: Barbara Kingsolver, winner: true}
+      - {title: Bolla, author: Pajtim Statovci}
+      - {title: After Sappho, author: Selby Wynn Schwartz}
+  "2023":
+    url: https://www.ed.ac.uk/news/2024/love-and-loss-illuminates-book-prize-shortlist
+    books:
+      - {title: Lori and Joe, author: Amy Arnold}
+      - {title: Open Throat, author: Henry Hoke}
+      - {title: Though the Bodies Fall, author: "Noel O'Regan"}
+      - {title: Praiseworthy, author: Alexis Wright, winner: true}
+  "2024":
+    url: https://www.ed.ac.uk/news/connection-and-identity-illuminate-book-prize-shortlist
+    books:
+      - {title: The Coin, author: Yasmin Zaher}
+      - {title: Ours, author: Phillip B. Williams}
+      - {title: My Heavenly Favourite, author: Lucas Rijneveld, winner: true}
+      - {title: All My Precious Madness, author: Mark Bowles}
+  "2025":
+    url: https://www.ed.ac.uk/news/indie-talent-shines-on-book-prize-shortlist
+    winner_url: https://www.ed.ac.uk/news/tales-of-identity-and-uprising-win-book-awards
+    books:
+      - {title: "Big Kiss, Bye Bye", author: Claire-Louise Bennett}
+      - {title: Darryl, author: Jackie Ess}
+      - {title: On the Greenwich Line, author: Shady Lewis, winner: true}
+      - {title: "Sakina's Kiss", author: Vivek Shanbhag}
+      - {title: The Original, author: Nell Stevens}
