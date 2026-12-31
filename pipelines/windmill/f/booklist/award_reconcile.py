@@ -35,14 +35,18 @@ ARTICLES = re.compile(r"^(the|a|an)\s+")
 
 
 def norm_title(t):
-    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"['\u2018\u2019\u02bc`]", "", t or "")  # apostrophes join: "Emperor’s" = "Emperor's"
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
     t = re.split(r"[:;(]", t)[0].replace("&", " and ")
     t = re.sub(r"[^a-z0-9 ]+", " ", t)
     return ARTICLES.sub("", re.sub(r"\s+", " ", t).strip())
 
 
 def surname(name):
-    parts = re.sub(r"[^a-z ]+", " ", unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore")
+    name = name or ""
+    if "," in name:  # "Bainbridge, Beryl": the surname comes first
+        name = name.split(",")[0]
+    parts = re.sub(r"[^a-z ]+", " ", unicodedata.normalize("NFKD", name).encode("ascii", "ignore")
                    .decode().lower()).split()
     parts = [p for p in parts if p not in ("jr", "sr", "ii", "iii")]
     return parts[-1] if parts else ""

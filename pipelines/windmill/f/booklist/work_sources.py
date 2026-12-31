@@ -44,7 +44,7 @@ ENDPOINTS = {"openlibrary": "ol:work-record", "ol-editions": "ol:work-editions",
              "isbndb": "isbndb:book", "lccat": "lc:catalog-isbn", "gbooks": "gbooks:isbn",
              "libris": "libris:isbn", "dnb": "dnb:isbn", "bnfcat": "bnfcat:isbn", "ia": "ia:isbn",
              "ol-isbn": "ol:isbn-records", "isbndb-title": "isbndb:title-search", "gbooks-search": "gbooks:search",
-             "isbnrange": "isbn:ranges"}
+             "isbnrange": "isbn:ranges", "ol-title-search": "ol:title-search", "ol-q-search": "ol:title-search"}
 ACCEPT = {"lccat": "application/xml", "dnb": "application/xml", "bnfcat": "application/xml",
           "isbnrange": "application/xml"}
 
@@ -77,6 +77,14 @@ def url(scheme, value):
     if scheme == "ol-isbn":
         return (f"https://openlibrary.org/search.json?isbn={value}&limit=20"
                 "&fields=key,title,author_name,author_key,first_publish_year")
+    if scheme == "ol-title-search":  # value: title|author (author may be empty)
+        t, _, a = value.partition("|")
+        return ("https://openlibrary.org/search.json?limit=20&title=" + quote(t)
+                + (f"&author={quote(a)}" if a else "")
+                + "&fields=key,title,subtitle,author_name,author_key,first_publish_year,edition_count,language")
+    if scheme == "ol-q-search":  # value: free text (title and surname)
+        return ("https://openlibrary.org/search.json?limit=20&q=" + quote(value)
+                + "&fields=key,title,subtitle,author_name,author_key,first_publish_year,edition_count,language")
     if scheme == "isbndb-title":
         return f"https://api2.isbndb.com/books/{quote(value)}?page=1&pageSize=100&column=title"
     if scheme == "isbnrange":
