@@ -95,10 +95,12 @@ def top(stages):
     return max(stages, key=lambda s: LADDER.get(s, 0))
 
 
-def compare(source, claims, ours, cycles):
+def compare(source, claims, ours, cycles, stages=None):
     """claims: this source's claims in one category, each with work_id (or None).
     ours: {stage_key: {work_id, cycle, stage}} for the category. cycles: the cycles the source
-    covers. Returns (evidence {stage_key: [ev]}, findings [dict], counts)."""
+    covers; stages: the stages it lists (None: all). A source that lists only winners says
+    nothing about our shortlists: only our records of its stages can be unlisted.
+    Returns (evidence {stage_key: [ev]}, findings [dict], counts)."""
     counts, evidence, findings = {}, {}, []
 
     def tally(v, n=1):
@@ -147,6 +149,11 @@ def compare(source, claims, ours, cycles):
             findings.append(finding("missing", w, c, cls))
     for (w, c) in sorted(our_wc):
         if c in cycles and (w, c) not in src_wc:
+            if stages is not None and not set(our_wc[(w, c)]) & set(stages):
+                continue
             tally("unlisted")
-            findings.append(finding("unlisted", w, c, []))
+            f = finding("unlisted", w, c, [])
+            if stages is not None:
+                f["ours"] = [o for o in f["ours"] if o["stage"] in stages or o["cycle"] != c]
+            findings.append(f)
     return evidence, findings, counts

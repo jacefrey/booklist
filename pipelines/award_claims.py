@@ -76,7 +76,7 @@ def main():
     plan = reader.pages(src, cycles)
     stats = {"cached": 0, "fetched": 0, "new": 0, "changed": 0, "failed": 0}
     ep = f"web:{src['id']}"
-    got = P.load([(i, u) for _, i, u in plan], fetcher, ep, args.max_age_days, stats)
+    got = P.load(list(dict.fromkeys((i, u) for _, i, u in plan)), fetcher, ep, args.max_age_days, stats)
     print(f"{src['id']}: pages {stats}")
 
     works, _, _, by_title = RC.works_maps()
@@ -107,7 +107,7 @@ def main():
                 "url": rec["url"], "response": rec["response"], "fetched_at": rec["fetched_at"],
                 "work_id": wid, "matched_by": how})
 
-    evidence, findings, counts = AC.compare(src["id"], claims, ours, covered)
+    evidence, findings, counts = AC.compare(src["id"], claims, ours, covered, src.get("stages"))
     for f in findings:
         f["category_id"] = cid
         f["rank"] = src["rank"]

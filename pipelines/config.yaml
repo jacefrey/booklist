@@ -280,6 +280,7 @@ cache:
     # Award sources (award_claims.py): history pages, kept as saved copies
     "web:booker_archive": {max_age_days: 365, not_found_days: 30}  # thebookerprizes.com prize-year pages
     "web:nba_archive": {max_age_days: 365, not_found_days: 30}  # nationalbook.org award-year pages
+    "web:jtb_archive": {max_age_days: 365, not_found_days: 30}  # james-tait-black.ed.ac.uk winners
 
 windmill:
   workspace: booklist-windmill

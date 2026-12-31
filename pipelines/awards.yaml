@@ -179,9 +179,19 @@ awards:
     lists: [James Tait Black]
     categories:
       # Wikidata has one item for the fiction and biography prizes together.
-      fiction: {name: Fiction, default: true, wikidata: Q392586}
+      # Joint awards from the prize's own list. (1934, 1938 and 1954 each went to two books by one
+      # author; the list and our works hold each pair as one entry.)
+      fiction: {name: Fiction, default: true, wikidata: Q392586,
+                joint: {"1966": 2, "1981": 2, "1984": 2, "1996": 2}}
       best_of: {name: Best of the James Tait Black, match: "best of the james tait black", one_off: true,
                cycle: "2012", originals: fiction}
+    sources:
+      # One page of winners, listed by year of publication (the prize's cycle; awarded the year after).
+      - {id: jtb_archive, rank: official, reader: jtb, category: fiction, cycles: "1919-2024", stages: [winner],
+         crawl_delay: 5, url: "https://james-tait-black.ed.ac.uk/winners/fiction",
+         errata: {"1950": {title: "Through the Valley", author: "Robert Henriques",
+                           note: "the winners list gives Along The Valley by Robert Henriquez; the prize's own history page gives Through the Valley by Robert Henriques"},
+                  "1942": {author: "Arthur Waley", note: "the winners list spells the translator Whaley"}}}
 
   kirkus:
     name: Kirkus Prize
