@@ -4,9 +4,10 @@
 
 A one-off reader for compiling history (see award_claims.py). parse() raises rather than
 returning partial lists when the layout is not recognised, or when the page shows another
-category than the one asked for: the site falls back to another category for a year without
-the one asked (1980–1983 split fiction into hardcover, paperback and first-novel awards, and
-those pages mix categories), so those years are read by hand.
+category than the one asked for (the site falls back to another category for a year without
+the one asked). 1980–1983 split fiction into hardcover, paperback and first-novel awards; the
+registry names the hardcover page for those years (site_query) and the books the site wrongly
+lists on one (exclude).
 """
 import html
 import re
@@ -26,11 +27,29 @@ def text(fragment):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
 
 
+def query(src, cycle):
+    """The page's query for a cycle: the registry's site_query for that cycle (1980-1983, when
+    the award was split and the category sits under another), else cat=<site_category>."""
+    return (src.get("site_query") or {}).get(str(cycle)) or f"cat={src.get('site_category', 'fiction')}"
+
+
 def pages(src, cycles):
     """[(cycle, page identifier, url)] for the cycles asked."""
-    cat = src.get("site_category", "fiction")
-    return [(c, f"web:nationalbook.org/awards-prizes/national-book-awards-{c}?cat={cat}",
-             src["url"].format(cycle=c, cat=cat)) for c in cycles]
+    return [(c, f"web:nationalbook.org/awards-prizes/national-book-awards-{c}?{query(src, c)}",
+             src["url"].format(cycle=c, query=query(src, c))) for c in cycles]
+
+
+def parse_cycle(page, src, cycle):
+    """parse() for one cycle's page as the registry asks for it: the active category is the
+    query's cat (a sub-cat page shows its parent as active), and the registry's exclude list
+    for the cycle drops books the page wrongly lists (book slugs)."""
+    q = dict(p.split("=", 1) for p in query(src, cycle).split("&"))
+    out = parse(page, q["cat"])
+    drop = set((src.get("exclude") or {}).get(str(cycle), []))
+    out = [x for x in out if x["item"] not in drop]
+    if not any(x["stage"] == "winner" for x in out):
+        raise ValueError("NBA page lists no winner once excluded books are dropped")
+    return out
 
 
 def book_page(slug):

@@ -91,7 +91,8 @@ def main():
             problems.append(f"{c}: no page ({rec['status'] if rec else 'failed'})")
             continue
         try:
-            listed = reader.parse(rec["text"])
+            listed = (reader.parse_cycle(rec["text"], src, c) if hasattr(reader, "parse_cycle")
+                      else reader.parse(rec["text"]))
         except ValueError as e:
             problems.append(f"{c}: {e}")
             continue

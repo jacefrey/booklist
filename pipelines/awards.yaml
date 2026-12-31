@@ -206,18 +206,24 @@ awards:
     kind: juried
     lists: [National Book Award for Fiction]
     categories:
-      # Joint winners and stage periods from the Foundation's own pages (1980-1983 not yet read).
+      # Joint winners and stage periods from the Foundation's own pages.
       fiction: {name: Fiction, default: true,
                 stages: {shortlist: {from: "1951", except: ["1954"]}, longlist: "2013"},
                 joint: {"1973": 2, "1974": 2, "1975": 2}}
       best_of: {name: Best of the National Book Awards Fiction, match: "best of the national book awards",
                 one_off: true, default_stage: winner, cycle: "2009", originals: fiction}
     sources:
-      # 1980-1983 split fiction (hardcover, paperback, first novel); the site's pages for those
-      # years mix categories, so they are read by hand.
-      - {id: nba_archive, rank: official, reader: nba, category: fiction, cycles: "1950-1979,1984-2026",
+      # 1980-1983 split fiction into hardcover, paperback and first-novel awards; the hardcover
+      # award continues Fiction (site_query names its page; in 1981 it sits under another
+      # category). The site's 1982 hardcover page also lists the children's hardcover picture-book
+      # winner and finalists (exclude).
+      - {id: nba_archive, rank: official, reader: nba, category: fiction, cycles: "1950-2026",
          site_category: fiction, crawl_delay: 5,
-         url: "https://www.nationalbook.org/awards-prizes/national-book-awards-{cycle}/?cat={cat}"}
+         url: "https://www.nationalbook.org/awards-prizes/national-book-awards-{cycle}/?{query}",
+         site_query: {"1980": "cat=fiction-hc", "1981": "cat=childrens-books-fiction-pb&sub-cat=fiction-hc",
+                      "1982": "cat=fiction-hc", "1983": "cat=fiction-hc"},
+         exclude: {"1982": [noahs-ark, jambo-means-hello-swahili-alphabet-book, the-fledgling,
+                            a-peaceable-kingdom-the-shaker-abcedarius, the-angry-moon, stanley-and-rhoda]}}
 
   nbcc:
     name: National Book Critics Circle Award
