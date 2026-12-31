@@ -854,3 +854,41 @@ finding; corrections wait for a decision.
 category's past winners, and the spreadsheet kept only the "best of" row for
 those books, so each row also records the original win in the cycle of its
 year (this restored six Booker and six James Tait Black winners).
+
+Wikidata ranks last among award sources (see below): its findings carry
+`source: wikidata`, and an agreement with Wikidata is a second opinion, not
+proof.
+
+### Award history from ranked sources (2026-12-31)
+
+```sh
+python pipelines/award_claims.py --award booker [--cycles 1969-2025] [--dry-run] [--review FILE]
+```
+
+Sources of award history are ranked in awards.yaml (`source_ranks`): the
+award's own website or archive, then news coverage and press releases, then
+Wikipedia, then anything else (Wikidata included). When they disagree the
+better-ranked source wins; lower ones fill gaps or stand as a second opinion.
+
+Compiling an award's history is mostly a one-off, award-by-award job, so each
+source has its own small reader in `award_sources/` (the source's `reader:`).
+The shared part, in `award_claims.py`:
+
+- each page read is saved in the vault (`vault.response`, identifier
+  `web:<url>`, endpoint `web:<source id>`, cache rule in config.yaml), so the
+  evidence outlives the site and a rerun reads nothing twice;
+- each book the source lists at a stage is a claim in `vault.award_claims`,
+  with the page it came from, the source's rank and the work it matched (by
+  title and author's surname; by title alone only for a work we already have
+  in the category, flagged). Claims that match none of our works are kept:
+  they are the award's full history;
+- a matched claim is evidence on our stage record (`sources.<source id>`);
+  disagreements go to `ops.award_checks` with the source and its rank:
+  `other_stage`, `other_cycle`, `missing` (one of our works the source lists
+  that we don't record in the category) and `unlisted` (we record a work in a
+  cycle the source covers and the source doesn't list it).
+
+Nothing here changes which stage records exist; corrections wait for a
+decision. Booker: `award_sources/booker.py` reads thebookerprizes.com's
+prize-year pages (winner, shortlist, and the longlist from 2001), at the 20 s
+crawl delay its robots.txt asks for.

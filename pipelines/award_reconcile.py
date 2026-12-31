@@ -95,10 +95,10 @@ def write(reg, awards, cats, evidence, checked_cats, findings, dry):
     for f in findings:
         tail = (f["wikidata"] or {}).get("statement") or f["ours"][0]["cycle"]
         k = f"award_check:{f['category_id'].split(':', 1)[1]}:{f['work_id']}:{f['verdict']}:{tail}"
-        keep[k] = {"type": "award_check", **f, "status": "open", "checked_at": AX.now()}
+        keep[k] = {"type": "award_check", "source": "wikidata", **f, "status": "open", "checked_at": AX.now()}
     have = {r["k"]: r for r in AX.q(
         "SELECT META(c).id AS k, c.status, c.decision FROM booklist.ops.award_checks c "
-        "WHERE c.category_id IN $c", {"c": list(checked_cats)})}
+        "WHERE c.category_id IN $c AND (c.source IS MISSING OR c.source = 'wikidata')", {"c": list(checked_cats)})}
     for k, v in keep.items():
         if have.get(k, {}).get("decision"):
             v["status"], v["decision"] = have[k]["status"], have[k]["decision"]

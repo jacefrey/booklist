@@ -50,7 +50,8 @@ capella:
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     # embodiment: work -> edition; authorship: work or edition -> author, as each source says
-    vault: [identifier, response, same_as, represents, golden, embodiment, authorship, composition]
+    # award_claims: what each award source lists, stage by stage (award_claims.py)
+    vault: [identifier, response, same_as, represents, golden, embodiment, authorship, composition, award_claims]
     # Business Vault: computed satellites on the hubs (bv_works.py), one per rule
     # family, insert-only versions (v:<hub>:<hashdiff>) and a cur:<hub> pointer.
     bv: [work_title, work_publication, work_form, work_language, edition_names, work_names, author_name, author_life, author_ids]
@@ -87,6 +88,9 @@ capella:
     - name: award_checks_by_category
       keyspace: ops.award_checks
       definition: CREATE INDEX award_checks_by_category ON booklist.ops.award_checks(category_id, verdict, status)
+    - name: award_claims_by_category
+      keyspace: vault.award_claims
+      definition: CREATE INDEX award_claims_by_category ON booklist.vault.award_claims(category_id, source, cycle)
     - name: appearances_by_work
       keyspace: core.appearances
       definition: CREATE INDEX appearances_by_work ON booklist.core.appearances(work_id)
@@ -268,6 +272,8 @@ cache:
     "ol:isbn-records": {max_age_days: 30, not_found_days: 30}   # Open Library search.json?isbn=
     "isbndb:title-search": {max_age_days: 90, not_found_days: 30}  # ISBNdb /books/{title}?column=title
     "isbn:ranges": {max_age_days: 90, not_found_days: 7}        # ISBN International range message
+    # Award sources (award_claims.py): history pages, kept as saved copies
+    "web:booker_archive": {max_age_days: 365, not_found_days: 30}  # thebookerprizes.com prize-year pages
 
 windmill:
   workspace: booklist-windmill

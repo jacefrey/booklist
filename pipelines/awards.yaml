@@ -29,6 +29,16 @@
 # (the spreadsheet kept only the "best of" row for these books).
 # winner_rule most_votes: the label carries reader votes; the most-voted
 # nominee of each cycle is the winner (none when several tie).
+#
+# sources: where the award's history is read from (award_claims.py), each
+# with a rank from source_ranks below. When sources disagree the better-ranked
+# one wins; lower-ranked ones fill gaps or stand as a second opinion. Wikidata
+# (award_reconcile.py) ranks as other. Per source: id (also the evidence key
+# on stage records), rank, reader (pipelines/award_sources/<reader>.py),
+# category it covers, cycles it covers, url, crawl_delay in seconds (the
+# site's robots.txt where it gives one).
+
+source_ranks: {official: 1, press: 2, wikipedia: 3, other: 4}
 
 stages:
   # Checked in order against the lower-cased label.
@@ -61,6 +71,9 @@ awards:
       fiction: {name: Booker Prize, default: true}
       best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008",
                 originals: fiction, search: [The Best of the Booker]}
+    sources:
+      - {id: booker_archive, rank: official, reader: booker, category: fiction, cycles: "1969-2025",
+         url: "https://thebookerprizes.com/the-booker-library/prize-years/{cycle}", crawl_delay: 20}
 
   botm:
     name: Book of the Month Book of the Year
