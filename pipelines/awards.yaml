@@ -41,6 +41,12 @@
 # held, and for held stages with no records; its cycles list stages_held.
 # joint: cycles with more than one winner, and how many (the award's own
 # record); other cycles with several winners are listed as problems.
+# new_books: N: the category lists new books (first published in the cycle or
+# the year before), so an Open Library first publication year more than N
+# years before a listing is wrong (award_upstream.py).
+# wikidata_misfiled: {cycle: {item, year, name}}: Wikidata statements on this
+# category in that cycle that belong to another prize (award_upstream.py moves
+# them there).
 #
 # sources: where the award's history is read from (award_claims.py), each
 # with a rank from source_ranks below. When sources disagree the better-ranked
@@ -84,7 +90,8 @@ awards:
     categories:
       fiction: {name: Booker Prize, default: true, forms: [novel],
                 stages: {shortlist: "1969", longlist: "2001"},
-                joint: {"1974": 2, "1992": 2, "2019": 2}}
+                joint: {"1974": 2, "1992": 2, "2019": 2}, new_books: 2,
+                wikidata_misfiled: {"1970": {item: Q245821, year: "2010", name: "Lost Man Booker Prize"}}}
       best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008",
                 originals: fiction, search: [The Best of the Booker]}
     sources:
@@ -223,7 +230,7 @@ awards:
       # Joint winners and stage periods from the Foundation's own pages.
       fiction: {name: Fiction, default: true,
                 stages: {shortlist: {from: "1951", except: ["1954"]}, longlist: "2013"},
-                joint: {"1973": 2, "1974": 2, "1975": 2}}
+                new_books: 2, joint: {"1973": 2, "1974": 2, "1975": 2}}
       best_of: {name: Best of the National Book Awards Fiction, match: "best of the national book awards",
                 one_off: true, default_stage: winner, cycle: "2009", originals: fiction}
     sources:

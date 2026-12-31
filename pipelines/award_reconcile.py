@@ -9,7 +9,8 @@ Rules in windmill/f/booklist/award_reconcile.py. Run after award_master.py. Writ
 (replaced on each run for the categories it checks), and findings in ops.award_checks
 (award_check:<category>:<work_id>:<verdict>:<cycle or statement>; findings of earlier runs in
 those categories that no longer hold are removed, findings with a decision are kept).
-Wikidata answers are cached in the vault (wdq:award-...).
+Wikidata answers are cached in the vault (wdq:award-...). Ends by queuing the corrections and
+additions for Wikidata and Open Library (award_upstream.py).
 """
 import argparse
 import hashlib
@@ -181,6 +182,9 @@ def main():
     write(reg, awards, cats, evidence, checked, findings, args.dry_run)
     if not args.dry_run:
         print(f"wrote IDs, evidence on {len(evidence)} stage records, {len(findings)} findings")
+        # the corrections and additions this gives the sources (award_upstream.py)
+        import award_upstream
+        award_upstream.run(reg, argparse.Namespace(award=None, dry_run=False, review=None))
 
 
 if __name__ == "__main__":

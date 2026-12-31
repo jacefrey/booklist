@@ -964,3 +964,30 @@ to `forms`. `stages` gives the cycle each stage below winner was first held
 cycles before a stage was held and held stages with no records, and writes
 `stages_held` on each cycle. `joint` gives the cycles with more than one
 winner and how many; only other multi-winner cycles are listed as problems.
+
+### Upstream proposals from the award work (2026-12-31)
+
+```sh
+python pipelines/award_upstream.py [--award KEY ...] [--dry-run] [--review FILE]
+```
+
+`award_reconcile.py` runs it at its end (or run it alone). It turns the award work
+into proposals in `ops.upstream` (see `upstream_queue.py`; statuses and
+history of proposals already there are kept; nothing is sent). Only stage
+records an award's own source or its press stands behind are used, and only
+for the cycles and stages those sources read. Rules in
+`windmill/f/booklist/award_upstream.py`:
+
+- Wikidata `award_fix`: a statement on a category item with the wrong stage
+  or year, or in a covered cycle the source has no such book for (removed,
+  or moved to the prize the registry's `wikidata_misfiled` names). Statements
+  are removed by ID (`-STATEMENT` in QuickStatements).
+- Wikidata `award_add`: a backed record with no statement, added on the
+  work's item (an edition item is resolved to its work) with year and the
+  source's page as reference. Works with no item are counted only.
+- Wikidata `award_add_work`: a statement on an author with no work (P1686).
+- Open Library `add_work` (an established work it doesn't have),
+  `merge_works` (one book as several work records, from the candidate
+  search) and `first_publish_date` (a year after the listing, or, where the
+  category's `new_books` says it lists new books, too long before it, when
+  our year from Wikidata or a decision fits).

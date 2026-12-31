@@ -35,6 +35,7 @@ ROUTES = {
     ("worldcat_entity", "duplicate"): "report_to_oclc",
     ("openlibrary", "merge_editions"): "openlibrary_merge_request",
     ("openlibrary", "merge_works"): "openlibrary_merge_request",
+    ("openlibrary", "add_work"): "openlibrary_add_book",           # the add-a-book form (or import API)
     ("openlibrary", None): "openlibrary_edit",
     ("wikidata", "create_item"): "wikidata_create",
     ("wikidata", None): "wikidata_edit",
@@ -59,6 +60,8 @@ def page(source, kind, subject, data):
     bare = subject.split(":", 1)[1] if subject.startswith(source + ":") else subject
     if data.get("item"):
         return f"https://www.wikidata.org/wiki/{data['item']}"
+    if kind == "add_work":
+        return "https://openlibrary.org/books/add"
     if kind == "create_item" and data.get("work"):
         return f"https://openlibrary.org/works/{data['work']}"
     if source == "openlibrary":
