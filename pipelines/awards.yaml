@@ -216,7 +216,8 @@ awards:
       # 1980-1983 split fiction into hardcover, paperback and first-novel awards; the hardcover
       # award continues Fiction (site_query names its page; in 1981 it sits under another
       # category). The site's 1982 hardcover page also lists the children's hardcover picture-book
-      # winner and finalists (exclude).
+      # winner and finalists (exclude). The 1980-1983 paperback fiction and first-novel awards
+      # are separate prizes, left out of scope by the owner's choice (2026-12-31).
       - {id: nba_archive, rank: official, reader: nba, category: fiction, cycles: "1950-2026",
          site_category: fiction, crawl_delay: 5,
          url: "https://www.nationalbook.org/awards-prizes/national-book-awards-{cycle}/?{query}",
