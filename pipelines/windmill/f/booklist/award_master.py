@@ -52,7 +52,34 @@ def category_of(award, label):
     return default
 
 
-def build(reg, lists, rows):
+LABEL = {"longlist": "Longlisted", "shortlist": "Shortlisted", "winner": "Winner", "honor": "Honor"}
+
+
+def apply_decisions(stages, decisions, problems):
+    """Accepted award_stage decisions (ops.decisions), in key order. data: award, category,
+    cycle, work_id, stage, and for an add the label and the claim it rests on.
+      award_stage_remove  the stage record goes, whatever its evidence
+      award_stage_add     the stage record exists, with the decision as its evidence
+    A decision for a record that is already as decided changes nothing but is kept."""
+    for d in sorted(decisions, key=lambda d: d["k"]):
+        x = d["data"]
+        k = f"award_stage:{x['award']}:{x['category']}:{x['cycle']}:{x['work_id']}:{x['stage']}"
+        ev = {"decision": d["k"], "reason": d.get("reason"), "claim": x.get("claim")}
+        if d["kind"] == "award_stage_remove":
+            stages.pop(k, None)
+        elif d["kind"] == "award_stage_add":
+            doc = stages.setdefault(k, {
+                "type": "award_stage", "award_id": f"award:{x['award']}",
+                "category_id": f"award_category:{x['award']}:{x['category']}",
+                "cycle_id": f"award_cycle:{x['award']}:{x['category']}:{x['cycle']}", "cycle": x["cycle"],
+                "work_id": x["work_id"], "stage": x["stage"], "ladder": LADDER[x["stage"]],
+                "label": x.get("label") or LABEL[x["stage"]], "votes": None, "sources": {}})
+            doc["sources"].setdefault("decision", []).append(ev)
+        else:
+            problems.append(f"{d['k']}: unknown decision kind {d['kind']}")
+
+
+def build(reg, lists, rows, decisions=()):
     """reg: the parsed awards.yaml. lists: {list_id: list name}. rows: Master v2 appearances
     ({id, list_id, work_id, year, class_raw, tier, votes, points_raw}).
 
@@ -138,6 +165,8 @@ def build(reg, lists, rows):
                                             "work_id": s["work_id"], "votes": s["votes"],
                                             "class_raw": ev["class"], "tier": ev["tier"]},
                           "winner", "Winner (most votes)", rule="most votes in the final round")
+
+    apply_decisions(stages, decisions, problems)
 
     # Several winners in one cycle: a joint prize, or rows labelled with the wrong cycle
     # (a publication year for an award year) or the wrong stage. Listed to check.

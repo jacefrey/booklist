@@ -88,6 +88,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--review", metavar="FILE")
     ap.add_argument("--max-age-days", type=int)
+    ap.add_argument("--accept", action="store_true",
+                    help="record the owner's decision to correct our stage records to this source's findings")
     args = ap.parse_args()
     R.DB["host"] = R.data_api_host()
     reg = yaml.safe_load(args.registry.read_text())
@@ -195,7 +197,7 @@ def main():
 
     keep = {}
     for f in findings:
-        k = f"award_check:{args.award}:{cat}:{f['work_id']}:{f['verdict']}:{src['id']}:{f['cycle']}"
+        k = check_key(args.award, cat, src, f)
         keep[k] = {"type": "award_check", **f, "status": "open", "checked_at": AX.now()}
     have = {r["k"]: r for r in AX.q(
         "SELECT META(c).id AS k, c.status, c.decision FROM booklist.ops.award_checks c "
@@ -211,6 +213,34 @@ def main():
     if stale:
         AX.q("DELETE FROM booklist.ops.award_checks USE KEYS $k", {"k": stale})
     print(f"wrote {len(claims)} claims, evidence on {len(evidence)} stage records, {len(findings)} findings")
+    if args.accept:
+        accept(args.award, cat, src, findings)
+
+
+def check_key(award, cat, src, f):
+    return f"award_check:{award}:{cat}:{f['work_id']}:{f['verdict']}:{src['id']}:{f['cycle']}"
+
+
+def accept(award, cat, src, findings):
+    """Each finding's correction becomes an accepted decision of the owner's (award_master.py applies
+    them on its next run); the finding records the decision."""
+    docs, marks = [], {}
+    for f, kind, x in AC.corrections(findings):
+        verb = "add" if kind == "award_stage_add" else "remove"
+        k = f"award_decision:{verb}:{award}:{cat}:{x['cycle']}:{x['work_id']}:{x['stage']}"
+        said = (f"lists it at {x['stage']} in {x['cycle']}" if verb == "add"
+                else f"does not list it in {x['cycle']}")
+        docs.append({"k": k, "v": {
+            "type": "decision", "kind": kind, "entity": "award_stage", "status": "accepted",
+            "data": {"award": award, "category": cat, "source": src["id"], **x},
+            "reason": f"{src['id']} ({src['rank']}) {said}", "finding": check_key(award, cat, src, f),
+            "rule": f"award_claims.{src['id']}", "decided_by": "owner", "decided_at": AX.now()}})
+        marks.setdefault(check_key(award, cat, src, f), []).append(k)
+    AX.save_decisions(docs)
+    for fk, dks in marks.items():
+        AX.q("UPDATE booklist.ops.award_checks USE KEYS $k SET status = 'decided', decision = $d",
+             {"k": fk, "d": dks})
+    print(f"recorded {len(docs)} decisions on {len(marks)} findings; run award_master.py, then this again")
 
 
 if __name__ == "__main__":

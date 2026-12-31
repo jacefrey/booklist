@@ -10,6 +10,8 @@
 #   missing      the source lists one of our works that we don't record in this category
 #   unlisted     we record the work in a cycle the source covers, and the source doesn't list it
 # Claims that match none of our works are kept (they are the award's full history) and counted.
+from difflib import SequenceMatcher
+
 from f.booklist import award_reconcile as AR
 
 LADDER = {"longlist": 1, "shortlist": 2, "winner": 3}
@@ -29,7 +31,33 @@ def match(claim, works, by_title, prefer=()):
     loose = [w for w in cands if w in prefer]
     if len(loose) == 1:
         return loose[0], "title (author differs)"
+    # a spelling variant of a title we have in the category, by the same author
+    t = AR.norm_title(claim["title"])
+    close = [w for w in prefer if sur and AR.surname(works.get(w, {}).get("author")) == sur
+             and SequenceMatcher(None, t, AR.norm_title(works[w].get("title"))).ratio() >= 0.9]
+    if len(close) == 1:
+        return close[0], "close title and author"
     return None, None
+
+
+def corrections(findings):
+    """The stage-record changes that make ours agree with the source, per finding:
+    [(finding, kind, {cycle, work_id, stage, claim})]. other_stage and missing add the source's
+    top stage (other_cycle in the source's cycle); unlisted removes ours from a cycle the source
+    covers without listing the work (an other_cycle's wrong cycle shows up as unlisted too)."""
+    out = []
+    for f in findings:
+        tops = [c for c in f["claims"] if c["stage"] == top({x["stage"] for x in f["claims"]})] if f["claims"] else []
+        if f["verdict"] in ("other_stage", "missing", "other_cycle"):
+            out.append((f, "award_stage_add", {"cycle": f["cycle"], "work_id": f["work_id"],
+                                               "stage": tops[0]["stage"], "claim": tops[0].get("key")}))
+        if f["verdict"] == "unlisted":
+            for o in f["ours"]:
+                if o["cycle"] != f["cycle"]:
+                    continue
+                out.append((f, "award_stage_remove", {"cycle": o["cycle"], "work_id": f["work_id"],
+                                                      "stage": o["stage"], "claim": None}))
+    return out
 
 
 def top(stages):
@@ -66,7 +94,7 @@ def compare(source, claims, ours, cycles):
 
     def finding(verdict, w, cycle, cls):
         return {"source": source, "category_id": None, "work_id": w, "verdict": verdict, "cycle": cycle,
-                "claims": [{"stage": c["stage"], "title": c["title"], "author": c.get("author"), "url": c["url"],
+                "claims": [{"key": c["key"], "stage": c["stage"], "title": c["title"], "author": c.get("author"), "url": c["url"],
                             "rank": c["rank"], "matched_by": c["matched_by"]} for c in cls],
                 "ours": sorted(({"cycle": c, "stage": s} for c in sorted(our_w.get(w, ()))
                                 for s in our_wc[(w, c)]), key=lambda x: (x["cycle"], LADDER.get(x["stage"], 0)))}

@@ -6,8 +6,8 @@ registry (awards.yaml) and the Master v2 award rows.
 
 Rules in windmill/f/booklist/award_master.py. Writes core.awards, core.award_categories,
 core.award_cycles and core.award_stages. Rerunnable: records are keyed, a stage record keeps
-evidence other sources put on it, and Master v2 evidence that no longer applies is taken off
-(a record left with no evidence is removed). --review writes a plain-text summary.
+evidence other sources put on it, and a record exists only while Master v2 or an accepted
+decision (ops.decisions, kinds award_stage_add and award_stage_remove) says so. --review writes a plain-text summary.
 """
 import argparse
 import sys
@@ -44,6 +44,11 @@ KEEP = {"awards": ("wikidata", "wikidata_how"), "award_categories": ("wikidata",
         "award_cycles": ("announced",)}
 
 
+def decisions():
+    return AX.q("SELECT META(d).id AS k, d.kind, d.data, d.reason FROM booklist.ops.decisions AS d "
+                "WHERE d.kind IN ['award_stage_add', 'award_stage_remove'] AND d.status = 'accepted'")
+
+
 def write(out):
     for coll in ("awards", "award_categories", "award_cycles"):
         kept = {r["k"]: r["v"] for r in AX.q(
@@ -63,16 +68,11 @@ def write(out):
     have = {h["k"]: h["sources"] or {} for h in have}
     docs, drop = [], []
     for k, v in new.items():
-        others = {s: e for s, e in have.get(k, {}).items() if s != "master_v2"}
+        others = {s: e for s, e in have.get(k, {}).items() if s not in ("master_v2", "decision")}
         docs.append({"k": k, "v": {**v, "sources": {**others, **v["sources"]}}})
-    for k, srcs in have.items():
-        if k in new or "master_v2" not in srcs:
-            continue
-        others = {s: e for s, e in srcs.items() if s != "master_v2"}
-        if others:
-            AX.q(f"UPDATE {CORE}.award_stages USE KEYS $k UNSET sources.master_v2", {"k": k})
-        else:
-            drop.append(k)
+    # A record exists because Master v2 or a decision says so; other sources' evidence on it
+    # doesn't keep it (their claims stay in vault.award_claims and the findings).
+    drop = [k for k in have if k not in new]
     for n in range(0, len(docs), 200):
         AX.q(f"UPSERT INTO {CORE}.award_stages (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
              {"docs": docs[n:n + 200]})
@@ -117,7 +117,7 @@ def main():
     R.DB["host"] = R.data_api_host()
     reg = yaml.safe_load(args.registry.read_text())
     lists, rows = read(reg)
-    out = AM.build(reg, lists, rows)
+    out = AM.build(reg, lists, rows, decisions())
     text = review(out, len(rows))
     print(text, end="")
     if args.review:
