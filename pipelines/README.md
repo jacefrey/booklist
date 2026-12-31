@@ -892,3 +892,12 @@ Nothing here changes which stage records exist; corrections wait for a
 decision. Booker: `award_sources/booker.py` reads thebookerprizes.com's
 prize-year pages (winner, shortlist, and the longlist from 2001), at the 20 s
 crawl delay its robots.txt asks for.
+
+Corrections: `award_claims.py --award A --accept` records each finding's
+correction as an accepted owner decision in `ops.decisions`
+(`award_stage_add` for the source's top stage in its cycle,
+`award_stage_remove` for a record the source doesn't list), and marks the
+finding decided. `award_master.py` applies accepted decisions on every
+build, so the spreadsheet rows stay as they were. A stage record exists only
+while Master v2 or a decision says so. Rerun `award_claims.py` afterwards to
+attach the source's evidence to the new records.
