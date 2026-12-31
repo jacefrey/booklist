@@ -916,3 +916,23 @@ vault), with every stage that puts it there. Statuses: `wanted`;
 `established` once a claim for the book matches one of our works;
 `out_of_scope` when the owner says so (kept on every rebuild). Rebuilt from
 the claims each run, so nobody keeps it by hand.
+
+### Saved pages and sources' own IDs (2026-12-31)
+
+Web pages (award archives) go in `vault.response` like API answers, but
+gzipped (`body_gz`, `encoding: gzip+base64`), with the address asked for,
+the address it ended at (`final_url`) and the headers that date it
+(`last-modified`, `etag`, `date`). The fingerprint in the response key is
+taken on a normalised copy (scripts, styles, Drupal view IDs and image
+tokens removed), so rereading an unchanged page stores nothing new. Rules in
+`windmill/f/booklist/web_pages.py`; reading through the vault in
+`award_sources/pages.py` (`repack` moved the first Booker pages over).
+
+Each source's own book and author IDs are identifier hubs in
+`vault.identifier` (`booker_book:<slug>`, `booker_author:<slug>`) with the
+label the source shows and, after `--book-pages`, the record read from the
+book's own page (title, authors, stages, publisher, date as given). The
+source's authorship is in `vault.authorship`; `vault.represents` links our
+work and author hubs to them (`from: award_claims`, with how they matched).
+Claims and wanted works carry the book ID. `author_xref.py` removes only its
+own represents links (`from: core.author_ids`).
