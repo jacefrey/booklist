@@ -50,17 +50,23 @@ def candidates(out, max_age_days):
     print(f"Open Library searches {stats}")
 
 
-def accept_strong(out):
+def accept_strong(out, keys=(), reason=None):
+    """Record the owner's acceptance of each strong candidate, or of the named entries' candidates
+    whatever their verdict (keys: wanted_work:... or the source book ID)."""
+    keys = {k if k.startswith("wanted_work:") else f"wanted_work:{k}" for k in keys}
     docs = []
     for k, e in out.items():
         c = e.get("candidate") or {}
-        if e["status"] != "wanted" or c.get("verdict") != "strong":
+        if e["status"] != "wanted" or not c.get("best"):
+            continue
+        if keys and k not in keys or not keys and c.get("verdict") != "strong":
             continue
         dk = f"wanted_work_accept:{k.split(':', 1)[1]}"
         docs.append({"k": dk, "v": {
             "type": "decision", "kind": "wanted_work_accept", "entity": "wanted_work", "status": "accepted",
             "data": {"wanted": k, "openlibrary": c["best"]["work"], "title": e["title"], "author": e.get("author")},
-            "reason": "strong Open Library candidate (title and author fit)", "rule": "wanted_works.accept_strong",
+            "reason": reason or "strong Open Library candidate (title and author fit)",
+            "rule": "wanted_works.accept" if keys else "wanted_works.accept_strong",
             "decided_by": "owner", "decided_at": AX.now()}})
         e["status"], e["decision"] = "accepted", dk
     AX.save_decisions(docs)
@@ -134,6 +140,9 @@ def main():
     ap.add_argument("--max-age-days", type=int)
     ap.add_argument("--accept-strong", action="store_true",
                     help="record the owner's acceptance of every strong candidate (a decision each)")
+    ap.add_argument("--accept", metavar="KEY", action="append", default=[],
+                    help="record the owner's acceptance of this entry's candidate, whatever its verdict")
+    ap.add_argument("--reason", help="with --accept: why")
     ap.add_argument("--establish", action="store_true",
                     help="build a work (and a new author where needed) for each accepted entry")
     args = ap.parse_args()
@@ -184,8 +193,8 @@ def main():
         Path(args.review).write_text(text)
     if args.dry_run:
         return
-    if args.accept_strong:
-        accept_strong(out)
+    if args.accept_strong or args.accept:
+        accept_strong(out, args.accept, args.reason)
     if args.establish:
         establish(out)
     docs = [{"k": k, "v": v} for k, v in out.items()]
