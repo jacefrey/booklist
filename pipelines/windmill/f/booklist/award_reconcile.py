@@ -36,7 +36,7 @@ ARTICLES = re.compile(r"^(the|a|an)\s+")
 
 def norm_title(t):
     t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
-    t = re.split(r"[:;(]", t)[0]
+    t = re.split(r"[:;(]", t)[0].replace("&", " and ")
     t = re.sub(r"[^a-z0-9 ]+", " ", t)
     return ARTICLES.sub("", re.sub(r"\s+", " ", t).strip())
 

@@ -23,24 +23,34 @@ def pages(src, cycles):
             for c in cycles]
 
 
+BYLINE = re.compile(r"<p[^>]*>((?:\s|<[^>]+>)*by\b.*?)</p>|<dt>\s*By\s*</dt>\s*<dd>(.*?)</dd>", re.S | re.I)
+
+
 def author_of(page, slug, start):
-    """The author named next to a book's link after `start`: a linked author before the next
-    book link, else the text after "by"."""
+    """The author the page gives for a book, from the book's cards after `start` (the lists at
+    the top): a card is an <article> whose by-line paragraph names the author (linked on the
+    shortlist cards, plain on the longlist ones). The name found most often wins; links in
+    running prose are not cards and name no one."""
+    names = []
     for m in re.finditer(r'href="/the-booker-library/books/' + re.escape(slug) + r'"', page[start:]):
         at = start + m.end()
-        nxt = page.find('href="/the-booker-library/books/', at)
-        seg = page[at:nxt if nxt > 0 else len(page)]
-        a = AUTHOR.search(seg)
-        if a:
-            return text(a.group(1))
-        b = re.search(r"\bby\b\s*(?:<[^>]+>\s*)*([^<]+)", seg)
-        if b and text(b.group(1)):
-            return text(b.group(1))
-    return None
+        ends = [e for e in (page.find("</article>", at), page.find("</dl>", at),
+                            page.find('href="/the-booker-library/books/', at)) if e > 0]
+        if not ends:
+            continue
+        b = BYLINE.search(page, at, min(ends) + 5)
+        if b:
+            raw = b.group(1) if b.group(1) is not None else b.group(2)
+            name = re.sub(r"^by\s+|\s*\(prize winner\)$", "", text(raw), flags=re.I).strip()
+            if name:
+                names.append(name)
+    return max(set(names), key=names.count) if names else None
 
 
 def parse(page):
     """[{stage, title, author, item}] from one prize-year page."""
+    # class attributes on this site hold ">" (Tailwind selectors), which breaks tag matching
+    page = re.sub(r'\sclass="[^"]*"', "", page)
     secs = list(SECTION.finditer(page))
     if not secs or secs[0].group(1) != "Winner":
         raise ValueError("Booker page layout not recognised (no Winner list)")
