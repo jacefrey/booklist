@@ -148,13 +148,18 @@ def form_of(e, forms_by_category):
 
 
 def new_work(key, e, author_id, author_name, now, form=None):
-    best = e["candidate"]["best"]
-    ol = best["work"].split(":", 1)[1]
+    """A work hub from the accepted Open Library candidate, or, accepted with none (the book is not
+    in Open Library), from the award claims alone: no Open Library id, no publication year."""
+    best = (e.get("candidate") or {}).get("best") or {}
+    ol = best["work"].split(":", 1)[1] if best.get("work") else None
     return {"type": "work", "title": e["title"], "author": author_name, "author_id": author_id,
             "first_pub_year": best.get("first_publish_year"), "form_class": form, "in_scope": True,
             "ids": {"openlibrary": ol, "booklist_v2": None, "wikidata": None},
-            "openlibrary": {"title": best.get("title"), "authors": [f"/authors/{k}" for k in best.get("author_keys") or []]},
-            "match": {"status": "verified", "confidence": "high", "reason": "owner accepted the Open Library candidate",
+            "openlibrary": ({"title": best.get("title"), "authors": [f"/authors/{k}" for k in best.get("author_keys") or []]}
+                            if ol else None),
+            "match": {"status": "verified", "confidence": "high",
+                      "reason": "owner accepted the Open Library candidate" if ol else
+                      "owner accepted the book from its award listing (not in Open Library)",
                       "form_basis": "award scope" if form else None, "year_flag": None},
             "form_class_basis": "award_scope" if form else None,
             "seed": {"source": "award_claims", "wanted": key, "book_ids": e.get("book_ids", []),
@@ -166,6 +171,7 @@ def new_work(key, e, author_id, author_name, now, form=None):
 
 def new_author(name, ol_key, name_key):
     return {"type": "author", "name": name, "name_key": name_key, "name_variants": [name],
-            "ids": {"openlibrary": ol_key, "openlibrary_duplicates": []}, "openlibrary_names": {ol_key: name},
-            "method": "Open Library author of an award-listed work", "n_works": 1, "n_works_checked": 1,
+            "ids": {"openlibrary": ol_key, "openlibrary_duplicates": []},
+            "openlibrary_names": {ol_key: name} if ol_key else {},
+            "method": "Open Library author of an award-listed work" if ol_key else "author of an award-listed work", "n_works": 1, "n_works_checked": 1,
             "agreement": 1, "seed": {"source": "award_claims"}}

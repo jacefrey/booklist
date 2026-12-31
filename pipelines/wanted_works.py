@@ -57,14 +57,15 @@ def accept_strong(out, keys=(), reason=None):
     docs = []
     for k, e in out.items():
         c = e.get("candidate") or {}
-        if e["status"] != "wanted" or not c.get("best"):
-            continue
+        if e["status"] != "wanted" or not (c.get("best") or k in keys):
+            continue  # a named entry may be accepted with no candidate: built from its claims alone
         if keys and k not in keys or not keys and c.get("verdict") != "strong":
             continue
         dk = f"wanted_work_accept:{k.split(':', 1)[1]}"
         docs.append({"k": dk, "v": {
             "type": "decision", "kind": "wanted_work_accept", "entity": "wanted_work", "status": "accepted",
-            "data": {"wanted": k, "openlibrary": c["best"]["work"], "title": e["title"], "author": e.get("author")},
+            "data": {"wanted": k, "openlibrary": (c.get("best") or {}).get("work"), "title": e["title"],
+                     "author": e.get("author")},
             "reason": reason or "strong Open Library candidate (title and author fit)",
             "rule": "wanted_works.accept" if keys else "wanted_works.accept_strong",
             "decided_by": "owner", "decided_at": AX.now()}})
@@ -127,16 +128,16 @@ def establish(out):
     for k, e in sorted(out.items()):
         if e["status"] != "accepted" or e.get("new_work"):
             continue
-        best = e["candidate"]["best"]
-        ol = best["work"].split(":", 1)[1]
-        if ol in by_ol:  # already a work of ours under this Open Library record
+        best = (e.get("candidate") or {}).get("best") or {}
+        ol = best["work"].split(":", 1)[1] if best.get("work") else None
+        if ol and ol in by_ol:  # already a work of ours under this Open Library record
             e["new_work"] = {"work_id": by_ol[ol], "how": "existing work with this Open Library record"}
             continue
         sur = WW.AR.surname(e.get("author"))
         pairs = list(zip(best.get("author_keys") or [], best.get("authors") or []))
         key, name = next(((kk, n) for kk, n in pairs if WW.AR.surname(n) == sur), pairs[0] if pairs else (None, e["author"]))
-        a = by_key.get(key) or by_name.get(AX.name_key(e.get("author") or name))
-        how = "Open Library author key" if key in by_key else "name"
+        a = (key and by_key.get(key)) or by_name.get(AX.name_key(e.get("author") or name))
+        how = "Open Library author key" if key and key in by_key else "name"
         if not a:
             aid = str(uuid.uuid4())
             a = {"id": aid, "name": e.get("author") or name}
@@ -145,11 +146,14 @@ def establish(out):
                 links.append({"k": f"{aid}::openlibrary::{key}", "v": {
                     "type": "author_id", "author_id": aid, "source": "openlibrary", "source_id": key, "conflict": False,
                     "evidence": [{"found_via": "award_claims", "wanted": k}], "built_at": AX.now()}})
-            by_key[key] = by_name[AX.name_key(a["name"])] = a
+            if key:
+                by_key[key] = a
+            by_name[AX.name_key(a["name"])] = a
             how = "new author"
         wid = str(uuid.uuid4())
         works.append({"k": wid, "v": WW.new_work(k, e, a["id"], a["name"], AX.now(), WW.form_of(e, forms))})
-        by_ol[ol] = wid
+        if ol:
+            by_ol[ol] = wid
         e["new_work"] = {"work_id": wid, "author_id": a["id"], "author_how": how, "at": AX.now()}
         prio.add(a["id"])
         made.append(wid)
