@@ -55,6 +55,59 @@ def category_of(award, label):
 LABEL = {"longlist": "Longlisted", "shortlist": "Shortlisted", "winner": "Winner", "honor": "Honor"}
 
 
+def forms_of(reg, cat):
+    """The work forms a category admits."""
+    return list(cat.get("forms") or reg.get("default_forms") or [])
+
+
+def registry_category(reg, cid):
+    """The registry entry of a category or cycle id (award_category:a:c, award_cycle:a:c:cycle)."""
+    _, akey, ckey = cid.split(":")[:3]
+    return reg["awards"][akey]["categories"][ckey]
+
+
+def joint_of(reg, cycle_id):
+    return (registry_category(reg, cycle_id).get("joint") or {}).get(cycle_id.split(":", 3)[3])
+
+
+def cycle_num(c):
+    try:
+        return int(str(c)[:4])
+    except ValueError:
+        return None
+
+
+def held(cat, cycle):
+    """The ladder stages a category held in a cycle, by its registry stage periods (winner always)."""
+    n = cycle_num(cycle)
+    return [st for st, frm in sorted((cat.get("stages") or {}).items(), key=lambda x: LADDER_ORDER.index(x[0]))
+            if n is None or n >= int(frm)] + ["winner"]
+
+
+LADDER_ORDER = ["longlist", "shortlist", "winner"]
+
+
+def stage_periods(reg, stages, problems):
+    """For categories with stage periods: records of a stage in a cycle before it was held, and held
+    stages with no records in a cycle we have (a gap in the history)."""
+    by_cycle = {}
+    for s in stages.values():
+        by_cycle.setdefault(s["cycle_id"], set()).add(s["stage"])
+    for cid, have in sorted(by_cycle.items()):
+        cat = registry_category(reg, cid)
+        if not cat.get("stages") or cat.get("one_off"):
+            continue
+        cyc = cid.split(":", 3)[3]
+        h = held(cat, cyc)
+        for st in sorted(have & set(LADDER_ORDER) - set(h)):
+            problems.append(f"{cid.split(':', 1)[1]}: {st} records, but the registry has no {st} before "
+                            f"{cat['stages'][st]}" if st in cat["stages"] else
+                            f"{cid.split(':', 1)[1]}: {st} records, but the registry lists no {st} stage")
+        for st in [x for x in h if x not in have]:
+            problems.append(f"{cid.split(':', 1)[1]}: no {st} records (the {st} was held from "
+                            f"{cat['stages'].get(st, 'the start')})")
+
+
 def apply_decisions(stages, decisions, problems):
     """Accepted award_stage decisions (ops.decisions), in key order. data: award, category,
     cycle, work_id, stage, and for an add the label and the claim it rests on.
@@ -170,13 +223,18 @@ def build(reg, lists, rows, decisions=()):
 
     # Several winners in one cycle: a joint prize, or rows labelled with the wrong cycle
     # (a publication year for an award year) or the wrong stage. Listed to check.
+    # The registry's joint cycles are expected (that many winners, no more).
     win = {}
     for s in stages.values():
         if s["stage"] == "winner":
             win.setdefault(s["cycle_id"], []).append(s["work_id"])
     for cid, ws in sorted(win.items()):
-        if len(ws) > 1:
-            problems.append(f"{cid.split(':', 1)[1]}: {len(ws)} winners (joint, or a wrong cycle or stage)")
+        joint = joint_of(reg, cid)
+        if len(ws) > 1 and len(ws) != joint:
+            problems.append(f"{cid.split(':', 1)[1]}: {len(ws)} winners "
+                            + (f"(the registry has {joint} joint winners)" if joint else
+                               "(joint, or a wrong cycle or stage)"))
+    stage_periods(reg, stages, problems)
 
     # Cycles, categories and awards from what the stages cover.
     for s in stages.values():
@@ -185,6 +243,11 @@ def build(reg, lists, rows, decisions=()):
             "type": "award_cycle", "award_id": s["award_id"], "category_id": s["category_id"],
             "cycle": s["cycle"], "announced": {}, "counts": {}})
         cy["counts"][s["stage"]] = cy["counts"].get(s["stage"], 0) + 1
+        cat = reg["awards"][akey]["categories"][ckey]
+        if cat.get("stages"):
+            cy["stages_held"] = held(cat, s["cycle"])
+        if joint_of(reg, s["cycle_id"]):
+            cy["joint_winners"] = joint_of(reg, s["cycle_id"])
     for akey, a in reg["awards"].items():
         lids = sorted(lid for lid, k in list_award.items() if k == akey)
         for ckey, cat in a["categories"].items():
@@ -195,7 +258,8 @@ def build(reg, lists, rows, decisions=()):
                 "names": cat.get("names", []), "one_off": bool(cat.get("one_off")),
                 "default": bool(cat.get("default")), "implies": (f"award_category:{akey}:{cat['implies']}"
                                                                  if cat.get("implies") else None),
-                "winner_rule": cat.get("winner_rule"), "scope": "novel",
+                "winner_rule": cat.get("winner_rule"), "forms": forms_of(reg, cat),
+                "stage_periods": cat.get("stages"), "joint": cat.get("joint"),
                 "first_cycle": cycs[0] if cycs else None, "last_cycle": cycs[-1] if cycs else None,
                 "n_cycles": len(cycs)}
         out["awards"][f"award:{akey}"] = {

@@ -109,14 +109,14 @@ def sparql(name, query, http):
     return C.sparql(q, name, query, http, WDQ_RULE)
 # Bump a version when its rule changes: every work then gets a new version, recording the change.
 RULES = {"work_title": ("bv_works.title", 5), "work_publication": ("bv_works.publication", 4),
-         "work_form": ("bv_works.form", 1), "work_language": ("bv_works.language", 4)}
+         "work_form": ("bv_works.form", 2), "work_language": ("bv_works.language", 4)}
 
 
 # ---------------------------------------------------------------- inputs
 
 def hubs(all_=False, author_id=None, work_ids=None):
     fields = ("META(w).id AS id, w.title, w.author, w.author_id, w.first_pub_year, w.first_pub_year_from, "
-              "w.form_class, w.form_class_from, w.ids, w.in_scope")
+              "w.form_class, w.form_class_from, w.form_class_basis, w.ids, w.in_scope")
     if all_:
         return q(f"SELECT {fields} FROM booklist.core.works AS w WHERE w.type = 'work'")
     if work_ids is None:
@@ -613,8 +613,12 @@ def publication_sat(w, wd, dec, t):
 def form_sat(w, dec, t):
     cands = decision_cands(dec.get("work_form", []), t)
     v2 = recovered(w, "form_class", dec.get("work_form", []))
-    cands.append((1, "booklist_v2", v2, "source_selection", "booklist_v2", [f"core.works:{w['id']}.form_class"],
-                  "the v2 classification"))
+    if w.get("form_class_basis") == "award_scope":  # established from an award list (wanted_works.py)
+        cands.append((1, "award_scope", v2, "source_selection", "award_scope", [f"core.works:{w['id']}.form_class"],
+                      "the form the listing award categories admit (awards.yaml forms)"))
+    else:
+        cands.append((1, "booklist_v2", v2, "source_selection", "booklist_v2", [f"core.works:{w['id']}.form_class"],
+                      "the v2 classification"))
     terms = sorted({(d.get("data") or {}).get("term") for d in dec.get("form_term", []) if active(d, t)} - {None})
     keys = sorted(d["k"] for d in dec.get("form_term", []) if active(d, t))
     return {"form_class": pick(cands, "no form classification"),

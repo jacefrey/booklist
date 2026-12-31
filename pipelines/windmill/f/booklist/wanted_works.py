@@ -136,18 +136,27 @@ def judge(entry, docs, by_ol, title_search=False):
 # accepted Open Library work and the award claims. Its author is ours if one of our authors has
 # the Open Library author key, else a new author hub (core.authors) with an Open Library link
 # (core.author_ids), which the author sourcing run then crosswalks. form_class comes from the
-# award's scope (these awards are for novels); the work's own sources can overrule it later.
+# scope of the categories listing it (the registry's forms), when they agree on exactly one form;
+# else it is left unset for the work's own sources (form_of). The work's sources can overrule it.
 
 
-def new_work(key, e, author_id, author_name, now):
+def form_of(e, forms_by_category):
+    """The one form every category listing the book admits, else None."""
+    sets = [set(forms_by_category.get(r["category_id"]) or []) for r in e["reasons"]]
+    common = set.intersection(*sets) if sets else set()
+    return next(iter(common)) if len(common) == 1 else None
+
+
+def new_work(key, e, author_id, author_name, now, form=None):
     best = e["candidate"]["best"]
     ol = best["work"].split(":", 1)[1]
     return {"type": "work", "title": e["title"], "author": author_name, "author_id": author_id,
-            "first_pub_year": best.get("first_publish_year"), "form_class": "novel", "in_scope": True,
+            "first_pub_year": best.get("first_publish_year"), "form_class": form, "in_scope": True,
             "ids": {"openlibrary": ol, "booklist_v2": None, "wikidata": None},
             "openlibrary": {"title": best.get("title"), "authors": [f"/authors/{k}" for k in best.get("author_keys") or []]},
             "match": {"status": "verified", "confidence": "high", "reason": "owner accepted the Open Library candidate",
-                      "form_basis": "award scope (novel prizes)", "year_flag": None},
+                      "form_basis": "award scope" if form else None, "year_flag": None},
+            "form_class_basis": "award_scope" if form else None,
             "seed": {"source": "award_claims", "wanted": key, "book_ids": e.get("book_ids", []),
                      "claims": [r["claim"] for r in e["reasons"]], "ol_title": best.get("title"),
                      "ol_authors": ", ".join(best.get("authors") or []), "ol_editions": best.get("edition_count"),

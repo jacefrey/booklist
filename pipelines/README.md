@@ -952,3 +952,15 @@ Library link in `core.author_ids`. Their authors get `priority` 1, which
 `run_authors.py` runs first, and authors already built are queued again.
 Then `award_claims.py --accept`, `award_master.py` and `award_claims.py`
 give the new works their award records.
+
+Registry facts per category (`awards.yaml`), from the award's own record:
+`forms` are the work forms it admits (`default_forms` otherwise: novel and
+stories); a work established from its lists takes the form when its
+categories agree on one (`form_class_basis: award_scope`, shown by bv_works
+as the source `award_scope`), else its form is left to its own sources.
+`wanted_works.py --form-scope` brings those works in line after a change
+to `forms`. `stages` gives the cycle each stage below winner was first held
+(the Booker's longlist from 2001); award_master.py lists stage records in
+cycles before a stage was held and held stages with no records, and writes
+`stages_held` on each cycle. `joint` gives the cycles with more than one
+winner and how many; only other multi-winner cycles are listed as problems.

@@ -73,6 +73,40 @@ def accept_strong(out, keys=(), reason=None):
     print(f"accepted {len(docs)} candidates")
 
 
+def category_forms(registry=HERE / "awards.yaml"):
+    """{category_id: forms it admits}, from the awards registry."""
+    import yaml
+    from f.booklist import award_master as AM
+    reg = yaml.safe_load(Path(registry).read_text())
+    return {f"award_category:{a}:{c}": AM.forms_of(reg, cat)
+            for a, aw in reg["awards"].items() for c, cat in aw["categories"].items()}
+
+
+def form_scope():
+    """Bring the award-scope forms of established works in line with the registry (a category's
+    forms can change): set where the categories now agree on one form, clear where they no longer do.
+    Only works whose form came from the award scope; returns the changed work ids."""
+    forms = category_forms()
+    rows = AX.q("SELECT META(w).id AS id, w.form_class, w.form_class_basis, w.seed.wanted AS wanted "
+                "FROM booklist.core.works AS w WHERE w.seed.source = 'award_claims'")
+    entries = {e["k"]: e for e in AX.q("SELECT META(e).id AS k, e.reasons FROM booklist.ops.wanted_works AS e "
+                                       "USE KEYS $k", {"k": [r["wanted"] for r in rows if r.get("wanted")]})}
+    changed = []
+    for r in rows:
+        e = entries.get(r.get("wanted"))
+        if not e or r.get("form_class_basis") not in ("award_scope", None):
+            continue
+        if r.get("form_class_basis") is None and r.get("form_class") not in (None, "novel"):
+            continue  # set some other way
+        f = WW.form_of(e, forms)
+        basis = "award_scope" if f else None
+        if (r.get("form_class"), r.get("form_class_basis")) != (f, basis):
+            AX.q("UPDATE booklist.core.works USE KEYS $k SET form_class = $f, form_class_basis = $b, "
+                 "`match`.form_basis = $mb", {"k": [r["id"]], "f": f, "b": basis, "mb": "award scope" if f else None})
+            changed.append(r["id"])
+    return changed
+
+
 def establish(out):
     """A work hub for each accepted entry (once: the entry keeps new_work), its author ours by Open
     Library key or name, else a new author hub with its Open Library link. Those authors go to the
@@ -80,6 +114,7 @@ def establish(out):
     import uuid
     import bv_works
     _, by_ol, _, _ = RC.works_maps()
+    forms = category_forms()
     authors = AX.q("SELECT META(a).id AS id, a.name, a.name_key, a.ids.openlibrary AS ol, a.ids.openlibrary_duplicates AS dups "
                    "FROM booklist.core.authors a WHERE a.type = 'author'")
     by_key, by_name = {}, {}
@@ -113,7 +148,7 @@ def establish(out):
             by_key[key] = by_name[AX.name_key(a["name"])] = a
             how = "new author"
         wid = str(uuid.uuid4())
-        works.append({"k": wid, "v": WW.new_work(k, e, a["id"], a["name"], AX.now())})
+        works.append({"k": wid, "v": WW.new_work(k, e, a["id"], a["name"], AX.now(), WW.form_of(e, forms))})
         by_ol[ol] = wid
         e["new_work"] = {"work_id": wid, "author_id": a["id"], "author_how": how, "at": AX.now()}
         prio.add(a["id"])
@@ -143,6 +178,8 @@ def main():
     ap.add_argument("--accept", metavar="KEY", action="append", default=[],
                     help="record the owner's acceptance of this entry's candidate, whatever its verdict")
     ap.add_argument("--reason", help="with --accept: why")
+    ap.add_argument("--form-scope", action="store_true",
+                    help="set established works' award-scope form from the registry's category forms")
     ap.add_argument("--establish", action="store_true",
                     help="build a work (and a new author where needed) for each accepted entry")
     args = ap.parse_args()
@@ -197,6 +234,12 @@ def main():
         accept_strong(out, args.accept, args.reason)
     if args.establish:
         establish(out)
+    if args.form_scope:
+        import bv_works
+        changed = form_scope()
+        if changed:
+            bv_works.refresh(work_ids=changed, quiet=True)
+        print(f"award-scope form: {len(changed)} works changed")
     docs = [{"k": k, "v": v} for k, v in out.items()]
     for n in range(0, len(docs), 200):
         AX.q("UPSERT INTO booklist.ops.wanted_works (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",

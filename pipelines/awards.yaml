@@ -30,6 +30,17 @@
 # winner_rule most_votes: the label carries reader votes; the most-voted
 # nominee of each cycle is the winner (none when several tie).
 #
+# forms: the work forms (core.works.form_class: novel, stories) a category
+# admits; default_forms below when not given. A work established from the
+# category's lists takes the form when the category admits exactly one;
+# otherwise its form is left to its own sources.
+# stages: the cycle each ladder stage below winner was first held, where a
+# source shows it (the Booker published longlists from 2001). A category
+# that gives it is checked for stage records in cycles before a stage was
+# held, and for held stages with no records; its cycles list stages_held.
+# joint: cycles with more than one winner, and how many (the award's own
+# record); other cycles with several winners are listed as problems.
+#
 # sources: where the award's history is read from (award_claims.py), each
 # with a rank from source_ranks below. When sources disagree the better-ranked
 # one wins; lower-ranked ones fill gaps or stand as a second opinion. Wikidata
@@ -39,6 +50,8 @@
 # site's robots.txt where it gives one).
 
 source_ranks: {official: 1, press: 2, wikipedia: 3, other: 4}
+
+default_forms: [novel, stories]
 
 stages:
   # Checked in order against the lower-cased label.
@@ -68,7 +81,9 @@ awards:
     kind: juried
     lists: [Man Booker Prize]
     categories:
-      fiction: {name: Booker Prize, default: true}
+      fiction: {name: Booker Prize, default: true, forms: [novel],
+                stages: {shortlist: "1969", longlist: "2001"},
+                joint: {"1974": 2, "1992": 2, "2019": 2}}
       best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008",
                 originals: fiction, search: [The Best of the Booker]}
     sources:
