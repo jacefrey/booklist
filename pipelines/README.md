@@ -901,3 +901,18 @@ finding decided. `award_master.py` applies accepted decisions on every
 build, so the spreadsheet rows stay as they were. A stage record exists only
 while Master v2 or a decision says so. Rerun `award_claims.py` afterwards to
 attach the source's evidence to the new records.
+
+### Wanted works (2026-12-31)
+
+```sh
+python pipelines/wanted_works.py [--dry-run] [--review FILE]
+```
+
+Run after `award_claims.py`. Every book an award source lists that matches
+none of our works is wanted, at any stage (longlists included). One entry per
+book across sources and awards in `ops.wanted_works`, keyed by normalised
+title and author's surname (until the sources' own book IDs are in the
+vault), with every stage that puts it there. Statuses: `wanted`;
+`established` once a claim for the book matches one of our works;
+`out_of_scope` when the owner says so (kept on every rebuild). Rebuilt from
+the claims each run, so nobody keeps it by hand.

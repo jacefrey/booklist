@@ -46,7 +46,8 @@ capella:
     # decisions: rulings that every build applies; upstream: proposed
     # corrections to the sources, sent only after review.
     # award_checks: award_reconcile.py findings (our stage records against Wikidata)
-    ops: [isbn_verdicts, review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream, runs, award_checks]
+    # wanted_works: books award sources list that aren't among our works yet (wanted_works.py)
+    ops: [isbn_verdicts, review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream, runs, award_checks, wanted_works]
     # API vault (docs/architecture/2026-12-29-api-vault.md): identifier hub,
     # response satellites, same-as and represents links, golden records.
     # embodiment: work -> edition; authorship: work or edition -> author, as each source says
@@ -91,6 +92,9 @@ capella:
     - name: award_claims_by_category
       keyspace: vault.award_claims
       definition: CREATE INDEX award_claims_by_category ON booklist.vault.award_claims(category_id, source, cycle)
+    - name: wanted_works_by_status
+      keyspace: ops.wanted_works
+      definition: CREATE INDEX wanted_works_by_status ON booklist.ops.wanted_works(status, top_stage)
     - name: appearances_by_work
       keyspace: core.appearances
       definition: CREATE INDEX appearances_by_work ON booklist.core.appearances(work_id)
