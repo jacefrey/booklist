@@ -41,7 +41,8 @@ capella:
     data_api_off_when_off: false
   scopes:
     raw: [openlibrary, master_v2, isbndb, wikidata, loc]
-    core: [works, lists, appearances, aliases, authors, author_ids, editions]
+    # awards (pipelines/awards.yaml, award_master.py): award -> category -> cycle -> stage reached by a work
+    core: [works, lists, appearances, aliases, authors, author_ids, editions, awards, award_categories, award_cycles, award_stages]
     # decisions: rulings that every build applies; upstream: proposed
     # corrections to the sources, sent only after review.
     ops: [isbn_verdicts, review_queue, match_proposals, ol_corrections, author_checks, reference, decisions, upstream, runs]
@@ -67,6 +68,21 @@ capella:
     - name: lists_by_name
       keyspace: core.lists
       definition: CREATE INDEX lists_by_name ON booklist.core.lists(name)
+    - name: awards_by_key
+      keyspace: core.awards
+      definition: CREATE INDEX awards_by_key ON booklist.core.awards(`key`)
+    - name: award_categories_by_award
+      keyspace: core.award_categories
+      definition: CREATE INDEX award_categories_by_award ON booklist.core.award_categories(award_id)
+    - name: award_cycles_by_category
+      keyspace: core.award_cycles
+      definition: CREATE INDEX award_cycles_by_category ON booklist.core.award_cycles(category_id, cycle)
+    - name: award_stages_by_cycle
+      keyspace: core.award_stages
+      definition: CREATE INDEX award_stages_by_cycle ON booklist.core.award_stages(cycle_id, stage)
+    - name: award_stages_by_work
+      keyspace: core.award_stages
+      definition: CREATE INDEX award_stages_by_work ON booklist.core.award_stages(work_id, ladder)
     - name: appearances_by_work
       keyspace: core.appearances
       definition: CREATE INDEX appearances_by_work ON booklist.core.appearances(work_id)

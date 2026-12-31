@@ -796,3 +796,36 @@ about one ISBN per edition that still lacks format, pages or language, most
 listed works first, then rebuilds those authors' editions from the stored
 records; an author with nothing left to ask becomes done. `ISBNDB_OFF=1`
 makes every step skip ISBNdb (stored records are still used).
+
+### Awards: award, category, cycle, stage (2026-12-31)
+
+```sh
+python pipelines/award_master.py [--dry-run] [--review FILE]
+```
+
+`awards.yaml` is the awards registry: each award with its name history, kind
+(juried or reader-voted) and the Master v2 lists that feed it, and the
+categories in scope (only the novel-ish categories the original spreadsheet
+covered). `award_master.py` turns the Master v2 award rows into:
+
+- `core.awards` (`award:<award>`), `core.award_categories`
+  (`award_category:<award>:<category>`)
+- `core.award_cycles` (`award_cycle:<award>:<category>:<cycle>`): one round of
+  a category, labelled as the award labels it. A cycle is not a publication
+  year: Costa 2019 was announced in January 2020. `announced` (stage dates) is
+  empty until a source supplies them.
+- `core.award_stages` (`award_stage:<award>:<category>:<cycle>:<work_id>:<stage>`): one stage one
+  work reached, with `ladder` 1 longlist, 2 shortlist, 3 winner (honor is off
+  the ladder), the award's own `label`, and each source's evidence under
+  `sources.<source>`. A work's best result is its highest `ladder`.
+
+Rules: a category's `match` routes rows by their class label; stages come from
+the label, then the category's `default_stage`, then Master v2's tier. Costa
+Book of the Year also records the Novel win it was chosen from (`implies`).
+One-off "best of" contests take their contest's cycle and keep the book's
+original year as evidence. Goodreads Choice's winner is the nominee with the
+most votes, and none when several tie. Salon Book Awards and Library Reads stay
+lists. The review lists cycles with more than one winner: some are joint
+prizes, others are rows labelled with a publication year instead of the award
+year, or finalists labelled as winners; they wait for the Wikidata/Wikipedia
+reconcile. Award Wikidata IDs are filled by that reconcile, not by hand.

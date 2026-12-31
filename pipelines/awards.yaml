@@ -1,0 +1,204 @@
+# Awards registry: the awards and categories in scope, and how the Master v2
+# award lists map onto them. Read by award_master.py.
+#
+# Model: award -> category -> cycle -> stage reached by a work.
+#   award     one prize across renames and sponsors (names: its name history;
+#             from/to are cycle labels, given only where known)
+#   category  a part of the award; only the novel-ish categories the original
+#             spreadsheet covered. An award with one category in scope has a
+#             category marked default.
+#   cycle     one round of a category, labelled as the award labels it (Costa
+#             2019 was announced in January 2020; the Pulitzer of a year
+#             honours the year before). Not the work's publication year.
+#   stage     longlist < shortlist < winner (the ladder), or honor (off the
+#             ladder). Each award's own word for it is kept as the label.
+#
+# lists: the Master v2 list names that feed the award.
+# Per category: match is a regular expression on the Master v2 class label
+# that routes a row to it (the default category takes the rest);
+# default_stage is the stage for a row whose label names none; implies names
+# a category whose winner this category's winner also is (Costa Book of the
+# Year is chosen from the category winners).
+# cycle: the cycle label of a one-off contest (the rows' own year is the
+# book's original win, kept as evidence).
+# winner_rule most_votes: the label carries reader votes; the most-voted
+# nominee of each cycle is the winner (none when several tie).
+
+stages:
+  # Checked in order against the lower-cased label.
+  - {stage: honor, match: "honou?r"}
+  - {stage: longlist, match: "long ?list"}
+  - {stage: shortlist, match: "short ?list|finalist|nominee"}
+  - {stage: winner, match: "winner|book of the year|top favorite"}
+
+awards:
+  ambassador:
+    name: Ambassador Book Award
+    kind: juried
+    lists: [Ambassador Book Award]
+    categories:
+      fiction: {name: Ambassador Book Award for Fiction, default: true}
+
+  apaal:
+    name: Asian/Pacific American Awards for Literature
+    kind: juried
+    lists: ["Asian/Pacific American Awards for Literature: Adult Fiction"]
+    categories:
+      adult_fiction: {name: Adult Fiction, default: true}
+
+  booker:
+    name: Booker Prize
+    names: [{name: Booker Prize}, {name: Man Booker Prize}]
+    kind: juried
+    lists: [Man Booker Prize]
+    categories:
+      fiction: {name: Booker Prize, default: true}
+      best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008"}
+
+  botm:
+    name: Book of the Month Book of the Year
+    names: [{name: Lolly}]
+    kind: reader_voted
+    lists: ["BOTM Book of the Year Award (The \"Lolly\")"]
+    categories:
+      book_of_the_year: {name: Book of the Year, default: true}
+
+  carnegie:
+    name: Andrew Carnegie Medals for Excellence in Fiction and Nonfiction
+    kind: juried
+    lists: [Andrew Carnegie Medal for Excellence in Fiction]
+    categories:
+      fiction: {name: Andrew Carnegie Medal for Excellence in Fiction, default: true}
+
+  costa:
+    name: Costa Book Awards
+    names:
+      - {name: Whitbread Book Awards, from: "1971", to: "2005"}
+      - {name: Costa Book Awards, from: "2006", to: "2021"}
+    kind: juried
+    ended: "2021"
+    lists: ["Costa (Whitbread) Novel Award"]
+    categories:
+      novel: {name: Novel Award, default: true}
+      book_of_the_year: {name: Book of the Year, match: "book of the year", implies: novel}
+
+  dylan_thomas:
+    name: Dylan Thomas Prize
+    kind: juried
+    lists: [Dylan Thomas Prize]
+    categories:
+      prize: {name: Dylan Thomas Prize, default: true}
+
+  dublin:
+    name: Dublin Literary Award
+    names: [{name: International IMPAC Dublin Literary Award}, {name: International Dublin Literary Award}]
+    kind: juried
+    lists: [International IMPAC Dublin Literary Award]
+    categories:
+      award: {name: Dublin Literary Award, default: true}
+
+  goldsmiths:
+    name: Goldsmiths Prize
+    kind: juried
+    lists: [Goldsmiths Prize]
+    categories:
+      prize: {name: Goldsmiths Prize, default: true}
+
+  goodreads_choice:
+    name: Goodreads Choice Awards
+    kind: reader_voted
+    lists: ["Goodreads Choice Awards: Readers' Favorite Fiction"]
+    categories:
+      fiction: {name: Fiction, default: true, default_stage: shortlist, label: Final round nominee,
+                winner_rule: most_votes}
+
+  heartland:
+    name: Heartland Prize
+    names: [{name: Chicago Tribune Heartland Prize}]
+    kind: juried
+    lists: [Chicago Tribune Heartland Prize]
+    categories:
+      fiction: {name: Heartland Prize for Fiction, default: true}
+
+  indies_choice:
+    name: Indies Choice Book Awards
+    names:
+      - {name: Book Sense Book of the Year, from: "2000", to: "2008"}
+      - {name: Indies Choice Book Awards, from: "2009"}
+    kind: reader_voted
+    lists: [Indies Choice Book Award / Book Sense Book of the Year]
+    categories:
+      adult_fiction: {name: Adult Fiction, default: true,
+                      names: [{name: Adult Book of the Year}]}
+      adult_debut: {name: Adult Debut, match: "debut",
+                    names: [{name: Best Author Discovery}]}
+      indie_buzz: {name: Best Indie Buzz Book (Fiction), match: "indie buzz"}
+
+  james_tait_black:
+    name: James Tait Black Memorial Prizes
+    kind: juried
+    lists: [James Tait Black]
+    categories:
+      fiction: {name: Fiction, default: true}
+      best_of: {name: Best of the James Tait Black, match: "best of the james tait black", one_off: true,
+               cycle: "2012"}
+
+  kirkus:
+    name: Kirkus Prize
+    kind: juried
+    lists: [Kirkus Prize Fiction & Literature]
+    categories:
+      fiction: {name: Fiction, default: true}
+
+  la_times:
+    name: Los Angeles Times Book Prizes
+    kind: juried
+    lists: [LA Times Book Prize for Fiction]
+    categories:
+      fiction: {name: Fiction, default: true}
+
+  national_book_award:
+    name: National Book Awards
+    kind: juried
+    lists: [National Book Award for Fiction]
+    categories:
+      fiction: {name: Fiction, default: true}
+      best_of: {name: Best of the National Book Awards Fiction, match: "best of the national book awards",
+                one_off: true, default_stage: winner, cycle: "2009"}
+
+  nbcc:
+    name: National Book Critics Circle Award
+    kind: juried
+    lists: [National Book Critics Circle]
+    categories:
+      fiction: {name: Fiction, default: true}
+
+  pen_faulkner:
+    name: PEN/Faulkner Award for Fiction
+    kind: juried
+    lists: [PEN/Faulkner Award for Fiction]
+    categories:
+      fiction: {name: PEN/Faulkner Award for Fiction, default: true}
+
+  pulitzer:
+    name: Pulitzer Prizes
+    kind: juried
+    lists: [Pulitzer Prize for Fiction]
+    categories:
+      fiction: {name: Fiction, default: true,
+                names: [{name: Novel, to: "1947"}, {name: Fiction, from: "1948"}]}
+
+  womens_prize:
+    name: Women's Prize for Fiction
+    names:
+      - {name: Orange Prize for Fiction, from: "1996", to: "2012"}
+      - {name: Women's Prize for Fiction, from: "2013", to: "2013"}
+      - {name: Baileys Women's Prize for Fiction, from: "2014", to: "2017"}
+      - {name: Women's Prize for Fiction, from: "2018"}
+    kind: juried
+    lists: ["Women's Prize for Fiction (Bailey's / Orange)"]
+    categories:
+      fiction: {name: Fiction, default: true}
+
+# Master v2 lists of the awards kind that are lists, not awards: kept as lists.
+not_awards: [Salon Book Awards, Library Reads Favorite of Favorites]
