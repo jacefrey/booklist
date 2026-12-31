@@ -140,9 +140,13 @@ def main():
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--max-isbns", type=int, default=600,
                     help="set aside (status deferred) authors whose works have more ISBNs than this")
+    ap.add_argument("--max-isbns-no-isbndb", type=int, default=4000,
+                    help="with --no-isbndb, the same limit (about 1 s per ISBN; above this an author's "
+                         "work_xref outlasts its step timeout)")
     ap.add_argument("--no-isbndb", action="store_true",
                     help="phase 1: every source but ISBNdb (records already stored are used); authors end as "
-                         "no_isbndb, no author is deferred, and the quota never stops the run")
+                         "no_isbndb, only authors over --max-isbns-no-isbndb are deferred, and the quota "
+                         "never stops the run")
     ap.add_argument("--wake", action="store_true", help="turn the Capella cluster on first if it's off")
     ap.add_argument("--off-when-done", action="store_true",
                     help="turn the cluster off (after a backup) when the run ends because ISBNdb's quota is used up "
@@ -166,7 +170,11 @@ def main():
         env["ISBNDB_OFF"] = os.environ["ISBNDB_OFF"] = "1"
     authors, state = queue(args.author)
     if args.no_isbndb:  # everyone without ISBNdb data yet; partial authors already have the rest
-        todo = [a for a in authors if args.author or state.get(a["id"]) not in ("done", "no_isbndb", "partial")]
+        # Failed authors wait for --retry-partial or --author: retried first, a big author would
+        # spend every leg on its step timeout. Deferred ones are measured again against
+        # --max-isbns-no-isbndb.
+        todo = [a for a in authors if args.author or state.get(a["id"]) not in ("done", "no_isbndb", "partial")
+                and (args.retry_partial or state.get(a["id"]) != "failed")]
     else:
         todo = [a for a in authors if state.get(a["id"]) not in ("done",)
                 and (args.retry_partial or args.author or state.get(a["id"]) not in ("partial", "failed", "deferred"))]
@@ -187,9 +195,11 @@ def main():
                     "started_at": AX.now()}
             n_isbn, n_ol = estimate(a, fetcher)
             base["isbns_estimated"] = n_isbn
-            if n_isbn > args.max_isbns and not args.author and not args.no_isbndb:
+            cap = args.max_isbns_no_isbndb if args.no_isbndb else args.max_isbns
+            if n_isbn > cap and not args.author:
                 save(a["id"], {**base, "status": "deferred", "finished_at": AX.now(),
-                               "error": f"{n_isbn} ISBNs on Open Library for {n_ol} works: over --max-isbns"})
+                               "error": f"{n_isbn} ISBNs on Open Library for {n_ol} works: over "
+                                        + ("--max-isbns-no-isbndb" if args.no_isbndb else "--max-isbns")})
                 print(f"     deferred {n_isbn:5} ISBNs  {a['name']}", flush=True)
                 continue
             save(a["id"], {**base, "status": "running"})
