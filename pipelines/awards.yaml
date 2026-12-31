@@ -72,7 +72,7 @@ awards:
       best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008",
                 originals: fiction, search: [The Best of the Booker]}
     sources:
-      - {id: booker_archive, rank: official, reader: booker, category: fiction, cycles: "1969-2025",
+      - {id: booker_archive, rank: official, reader: booker, category: fiction, cycles: "1969-2026",
          url: "https://thebookerprizes.com/the-booker-library/prize-years/{cycle}", crawl_delay: 20}
 
   botm:
