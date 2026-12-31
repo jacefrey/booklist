@@ -55,7 +55,7 @@ STMTS_Q = """SELECT ?st ?kind ?x ?xLabel ?human ?year ?work ?workLabel ?ol ?pol 
 
 def works_maps():
     works = {r["id"]: r for r in AX.q(
-        "SELECT META(m).id, m.display_title AS title, m.author, m.ids FROM booklist.mart.works_current m "
+        "SELECT META(m).id, m.display_title AS title, m.author, m.author_id, m.ids FROM booklist.mart.works_current m "
         "WHERE m.author_id IS NOT MISSING")}
     by_ol, by_qid, by_title = {}, {}, {}
     for wid, w in works.items():

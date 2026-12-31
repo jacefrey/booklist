@@ -27,7 +27,7 @@ def main():
     args = ap.parse_args()
     R.DB["host"] = R.data_api_host()
     claims = AX.q("SELECT META(c).id AS `key`, c.award_id, c.category_id, c.cycle, c.stage, c.title, c.author, "
-                  "c.source, c.item, c.work_id FROM booklist.vault.award_claims c WHERE c.category_id IS NOT MISSING")
+                  "c.source, c.rank, c.item, c.book_id, c.work_id FROM booklist.vault.award_claims c WHERE c.category_id IS NOT MISSING")
     have = {r["k"]: r["v"] for r in AX.q(
         "SELECT META(w).id AS k, w AS v FROM booklist.ops.wanted_works w WHERE w.status IS NOT MISSING")}
     out = WW.build(claims, have, AX.now())

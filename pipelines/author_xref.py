@@ -253,7 +253,9 @@ def save_links(hub, author, records, parsed):
         i = V.ident(l["source"], l["source_id"])
         if i:
             reps.setdefault(i, []).extend(l.get("evidence") or [])
-    q(f"DELETE FROM {VAULT}.represents AS r WHERE r.hub = $h", {"h": hub})
+    # only this step's own links: other steps (award_claims.py) link the hub to their sources too
+    q(f"DELETE FROM {VAULT}.represents AS r WHERE r.hub = $h AND (r.`from` = 'core.author_ids' OR r.`from` IS MISSING)",
+      {"h": hub})
     docs_r = [{"k": f"represents:{hub}|{i}", "v": {"type": "represents", "hub": hub, "identifier": i,
                                                    "evidence": ev, "from": "core.author_ids", "built_at": t}}
               for i, ev in reps.items()]

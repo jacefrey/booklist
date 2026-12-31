@@ -2,8 +2,10 @@
 # book across all sources and awards. Pure rules; pipelines/wanted_works.py reads the claims
 # (vault.award_claims) and writes ops.wanted_works.
 #
-# A book is identified by its normalised title and its author's surname until the sources' own
-# book IDs are in the vault. Every stage counts, longlists included.
+# A book's claims are grouped by normalised title and author's surname across sources; the entry
+# is keyed by the source's own book ID (the best-ranked source's, e.g. wanted_work:booker_book:
+# offshore), or by a hash of title and surname where no source gives one. Every stage counts,
+# longlists included.
 #
 # status   wanted        no work of ours matches any claim for the book
 #          established   a claim for the book now matches one of our works (work_id)
@@ -22,13 +24,18 @@ def book_key(title, author):
     return "wanted_work:" + hashlib.sha1(base.encode()).hexdigest()[:16]
 
 
+RANK = {"official": 1, "press": 2, "wikipedia": 3, "other": 4}
+
+
 def build(claims, have, now):
     """claims: every award claim. have: {key: existing entry}. Returns {key: entry}."""
     groups = {}
     for c in claims:
         groups.setdefault(book_key(c["title"], c.get("author")), []).append(c)
     out = {}
-    for k, cs in groups.items():
+    for hk, cs in groups.items():
+        ids = sorted({(RANK.get(c.get("rank"), 9), c["book_id"]) for c in cs if c.get("book_id")})
+        k = f"wanted_work:{ids[0][1]}" if ids else hk
         wanted = [c for c in cs if not c.get("work_id")]
         matched = sorted({c["work_id"] for c in cs if c.get("work_id")})
         old = have.get(k)
@@ -41,7 +48,7 @@ def build(claims, have, now):
                                  "stage": c["stage"], "source": c["source"], "item": c.get("item"),
                                  "claim": c["key"]} for c in cs),
                                key=lambda r: (r["category_id"], r["cycle"], LADDER.get(r["stage"], 0))),
-             "n_awards": len({c["category_id"] for c in cs}),
+             "n_awards": len({c["category_id"] for c in cs}), "book_ids": [i for _, i in ids],
              "work_id": matched[0] if matched else None, "updated_at": now}
         if old and old.get("status") == "out_of_scope":
             e["status"] = "out_of_scope"

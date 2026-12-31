@@ -22,56 +22,20 @@ correction goes through a decision.
 import argparse
 import importlib
 import sys
-import time
 from pathlib import Path
 
-import requests
 import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "windmill"))
 sys.path.insert(0, str(HERE))
 from f.booklist import award_claims as AC  # noqa: E402
-from f.booklist import vault_sources as V  # noqa: E402
 import author_xref as AX  # noqa: E402
 import award_reconcile as RC  # noqa: E402
+from award_sources import pages as P  # noqa: E402
 import run_flow as R  # noqa: E402
 
 CORE = "booklist.core"
-
-
-class Fetcher:
-    """Pages of one source, at the source's crawl delay."""
-
-    def __init__(self, src):
-        self.http = requests.Session()
-        self.http.headers.update({"User-Agent": V.USER_AGENT})
-        self.delay = src.get("crawl_delay", 5)
-        self.urls = {}
-        self.last = 0.0
-
-    def get(self, scheme, value):
-        wait = self.last + self.delay - time.time()
-        if wait > 0:
-            time.sleep(wait)
-        url = self.urls[value]
-        try:
-            r = self.http.get(url, timeout=60)
-        except requests.RequestException:
-            self.last = time.time()
-            return url, None, None
-        self.last = time.time()
-        if r.status_code not in (200, 404):
-            return url, None, None
-        return url, r.status_code, r.text if r.status_code == 200 else None
-
-
-class Endpoints:
-    def __init__(self, ep):
-        self.ep = ep
-
-    def endpoint(self, scheme, value):
-        return self.ep
 
 
 def cycle_range(spec):
@@ -88,6 +52,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--review", metavar="FILE")
     ap.add_argument("--max-age-days", type=int)
+    ap.add_argument("--book-pages", action="store_true",
+                    help="also read each listed book's own page (slow: one page per book at the crawl delay)")
     ap.add_argument("--accept", action="store_true",
                     help="record the owner's decision to correct our stage records to this source's findings")
     args = ap.parse_args()
@@ -102,15 +68,11 @@ def main():
     cid = f"award_category:{args.award}:{cat}"
     cycles = cycle_range(args.cycles or src["cycles"])
 
-    fetcher = Fetcher(src)
+    fetcher = P.Fetcher(src.get("crawl_delay", 5))
     plan = reader.pages(src, cycles)
-    for c, value, url in plan:
-        fetcher.urls[value] = url
     stats = {"cached": 0, "fetched": 0, "new": 0, "changed": 0, "failed": 0}
     ep = f"web:{src['id']}"
-    got = {}
-    for c, value, url in plan:  # one at a time, so an interrupted run keeps what it read
-        got.update(AX.load_records([f"web:{value}"], fetcher, args.max_age_days, stats, Endpoints(ep)))
+    got = P.load([(i, u) for _, i, u in plan], fetcher, ep, args.max_age_days, stats)
     print(f"{src['id']}: pages {stats}")
 
     works, _, _, by_title = RC.works_maps()
@@ -119,13 +81,13 @@ def main():
         "WHERE s.cycle_id LIKE $p", {"p": f"award_cycle:{args.award}:{cat}:%"})}
     prefer = {s["work_id"] for s in ours.values()}
     claims, covered, problems = [], set(), []
-    for c, value, url in plan:
-        rec = got.get(f"web:{value}")
+    for c, ident, url in plan:
+        rec = got.get(ident)
         if not rec or rec["status"] != 200:
             problems.append(f"{c}: no page ({rec['status'] if rec else 'failed'})")
             continue
         try:
-            listed = reader.parse(rec["body"])
+            listed = reader.parse(rec["text"])
         except ValueError as e:
             problems.append(f"{c}: {e}")
             continue
@@ -136,7 +98,8 @@ def main():
                 "key": f"award_claim:{src['id']}:{args.award}:{cat}:{c}:{x['item']}:{x['stage']}",
                 "type": "award_claim", "source": src["id"], "rank": src["rank"], "award_id": f"award:{args.award}",
                 "category_id": cid, "cycle": c, "stage": x["stage"], "title": x["title"], "author": x.get("author"),
-                "item": x["item"], "url": rec["url"], "response": rec["response"], "fetched_at": rec["fetched_at"],
+                "item": x["item"], "book_id": x.get("book_id"), "author_id": x.get("author_id"),
+                "url": rec["url"], "response": rec["response"], "fetched_at": rec["fetched_at"],
                 "work_id": wid, "matched_by": how})
 
     evidence, findings, counts = AC.compare(src["id"], claims, ours, covered)
@@ -213,8 +176,99 @@ def main():
     if stale:
         AX.q("DELETE FROM booklist.ops.award_checks USE KEYS $k", {"k": stale})
     print(f"wrote {len(claims)} claims, evidence on {len(evidence)} stage records, {len(findings)} findings")
+    identities(src, reader, claims, works, args)
     if args.accept:
         accept(args.award, cat, src, findings)
+
+
+def upsert(coll, docs):
+    for n in range(0, len(docs), 200):
+        AX.q(f"UPSERT INTO booklist.{coll} (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d", {"docs": docs[n:n + 200]})
+
+
+def identities(src, reader, claims, works, args):
+    """The source's own book and author IDs in the vault: an identifier hub for each (with what the
+    source says about it), authorship (book -> author, as the source says), and represents links
+    from our work and author hubs where a claim matched. With --book-pages, each book's own page
+    is read too and its record kept on the book's identifier."""
+    t = AX.now()
+    books, authors, auth = {}, {}, set()
+    for c in claims:
+        if not c.get("book_id"):
+            continue
+        b = books.setdefault(c["book_id"], {"title": c["title"], "author": c.get("author"), "claims": []})
+        b["claims"].append(c)
+        if c.get("author_id"):
+            authors.setdefault(c["author_id"], c.get("author"))
+            auth.add((c["book_id"], c["author_id"], c["response"]))
+    # hubs: name what the source shows; a record read from the book's own page is kept
+    hubs = [{"k": i, "v": {"type": "identifier", "scheme": i.split(":", 1)[0], "value": i.split(":", 1)[1],
+                           "page": reader.id_page(*i.split(":", 1)), "source": src["id"],
+                           "label": v["title"] if i in books else v, "seen_at": t}}
+            for i, v in list(books.items()) + list(authors.items())]
+    for n in range(0, len(hubs), 200):
+        AX.q("MERGE INTO booklist.vault.identifier AS d USING $docs AS s ON KEY s.k "
+             "WHEN MATCHED THEN UPDATE SET d.label = s.v.label, d.page = s.v.page, d.source = s.v.source, "
+             "d.seen_at = s.v.seen_at WHEN NOT MATCHED THEN INSERT s.v", {"docs": hubs[n:n + 200]})
+
+    if args.book_pages:
+        fetcher = P.Fetcher(src.get("crawl_delay", 5))
+        plan = [reader.book_page(i.split(":", 1)[1]) for i in sorted(books)]
+        by_page = {pid: bid for pid, bid in zip((p for p, _ in plan), sorted(books))}
+        stats = {"cached": 0, "fetched": 0, "new": 0, "changed": 0, "failed": 0}
+
+        def on_page(pid, page):
+            bid = by_page[pid]
+            if page["status"] != 200:
+                return
+            try:
+                rec = reader.parse_book(page["text"])
+            except ValueError as e:
+                print(f"  {bid}: {e}")
+                return
+            AX.q("UPDATE booklist.vault.identifier USE KEYS $k SET record = $r, response = $p, record_at = $t",
+                 {"k": bid, "r": rec, "p": page["response"], "t": AX.now()})
+            docs = [{"k": a["id"], "v": {"type": "identifier", "scheme": a["id"].split(":", 1)[0],
+                                         "value": a["id"].split(":", 1)[1], "page": reader.id_page(*a["id"].split(":", 1)),
+                                         "source": src["id"], "label": a["name"], "seen_at": AX.now()}}
+                    for a in rec["authors"]]
+            if docs:
+                AX.q("MERGE INTO booklist.vault.identifier AS d USING $docs AS s ON KEY s.k "
+                     "WHEN NOT MATCHED THEN INSERT s.v", {"docs": docs})
+            upsert("vault.authorship", [{"k": f"authorship:{bid}>{a['id']}", "v": {
+                "type": "authorship", "kind": "work", "from_id": bid, "author_id": a["id"], "source": src["id"],
+                "response": page["response"], "asserted_at": AX.now()}} for a in rec["authors"]])
+
+        P.load(plan, fetcher, f"web:{src['id']}", args.max_age_days, stats, on_page)
+        print(f"{src['id']}: book pages {stats}")
+
+    upsert("vault.authorship", [{"k": f"authorship:{b}>{a}", "v": {
+        "type": "authorship", "kind": "work", "from_id": b, "author_id": a, "source": src["id"],
+        "response": r, "asserted_at": t}} for b, a, r in sorted(auth)])
+
+    # represents: our work -> the source's book, our author -> the source's author
+    reps = {}
+    for bid, b in books.items():
+        wids = {c["work_id"]: c["matched_by"] for c in b["claims"] if c.get("work_id")}
+        for wid, how in wids.items():
+            reps[f"represents:work:{wid}|{bid}"] = {
+                "type": "represents", "hub": f"work:{wid}", "identifier": bid, "matched_by": how,
+                "evidence": sorted(c["key"] for c in b["claims"]), "from": "award_claims", "built_at": t}
+            aid = (works.get(wid) or {}).get("author_id")
+            for c in b["claims"]:
+                if aid and c.get("author_id") and how == "title and author":
+                    reps[f"represents:author:{aid}|{c['author_id']}"] = {
+                        "type": "represents", "hub": f"author:{aid}", "identifier": c["author_id"],
+                        "matched_by": "author of a matched book", "evidence": [bid], "from": "award_claims",
+                        "built_at": t}
+    upsert("vault.represents", [{"k": k, "v": v} for k, v in reps.items()])
+    scheme = reader.BOOK_SCHEME
+    old = [k for k in AX.q("SELECT RAW META(r).id FROM booklist.vault.represents r "
+                           "WHERE r.identifier LIKE $p AND r.`from` = 'award_claims'",
+                           {"p": scheme.split("_")[0] + "_%"}) if k not in reps]
+    if old:
+        AX.q("DELETE FROM booklist.vault.represents USE KEYS $k", {"k": old})
+    print(f"{src['id']}: {len(books)} book IDs, {len(authors)} author IDs, {len(reps)} links to our works and authors")
 
 
 def check_key(award, cat, src, f):
