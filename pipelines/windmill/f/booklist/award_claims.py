@@ -10,6 +10,7 @@
 #   missing      the source lists one of our works that we don't record in this category
 #   unlisted     we record the work in a cycle the source covers, and the source doesn't list it
 # Claims that match none of our works are kept (they are the award's full history) and counted.
+import re
 from difflib import SequenceMatcher
 
 from f.booklist import award_reconcile as AR
@@ -37,7 +38,30 @@ def match(claim, works, by_title, prefer=()):
              and SequenceMatcher(None, t, AR.norm_title(works[w].get("title"))).ratio() >= 0.9]
     if len(close) == 1:
         return close[0], "close title and author"
+    # one title cut short of the other (ours "Enemies" for "Enemies, A Love Story", "Stories of" for
+    # "The Stories of John Cheever"), or a looser spelling variant: same author, ours in the
+    # category, and only one such work. Flagged by how, for review.
+    part = [w for w in prefer if sur and AR.surname(works.get(w, {}).get("author")) == sur
+            and partial(t, AR.norm_title(works[w].get("title")))]
+    if len(part) == 1:
+        return part[0], "partial title and author"
     return None, None
+
+
+ARTICLES = {"the", "a", "an"}
+
+
+def partial(a, b):
+    """One title's words appear in order, together, in the other (articles aside), or the two
+    are near spellings (ratio >= 0.8)."""
+    ta = [x for x in re.findall(r"\w+", a or "") if x not in ARTICLES]
+    tb = [x for x in re.findall(r"\w+", b or "") if x not in ARTICLES]
+    if not ta or not tb:
+        return False
+    short, long_ = sorted((ta, tb), key=len)
+    if any(long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1)):
+        return True
+    return SequenceMatcher(None, " ".join(ta), " ".join(tb)).ratio() >= 0.8
 
 
 def corrections(findings):

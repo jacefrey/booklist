@@ -39,8 +39,12 @@ CORE = "booklist.core"
 
 
 def cycle_range(spec):
-    a, _, b = str(spec).partition("-")
-    return [str(y) for y in range(int(a), int(b or a) + 1)]
+    """'1969-2025', or several ranges and years separated by commas ('1950-1979,1984-2026')."""
+    out = []
+    for part in str(spec).split(","):
+        a, _, b = part.strip().partition("-")
+        out += [str(y) for y in range(int(a), int(b or a) + 1)]
+    return out
 
 
 def main():
@@ -117,6 +121,12 @@ def main():
         lines += ["", f"Matched by title, author differs ({len(loose)}):"]
         lines += [f"  {c['cycle']} {c['title']}: source {c['author']}, ours {works[c['work_id']].get('author')}"
                   for c in loose]
+    for how in ("partial title and author", "close title and author"):
+        loose = {(c["cycle"], c["title"]): c for c in claims if c["matched_by"] == how}
+        if loose:
+            lines += ["", f"Matched by {how} ({len(loose)}):"]
+            lines += [f"  {c['cycle']} {c['title']} ({c['author']}) = ours {works[c['work_id']].get('title')}"
+                      for c in loose.values()]
     for verdict in ("other_cycle", "other_stage", "missing", "unlisted"):
         fs = [f for f in findings if f["verdict"] == verdict]
         if fs:

@@ -279,6 +279,7 @@ cache:
     "ol:title-search": {max_age_days: 90, not_found_days: 30}  # search.json by title and author name (wanted_works.py)
     # Award sources (award_claims.py): history pages, kept as saved copies
     "web:booker_archive": {max_age_days: 365, not_found_days: 30}  # thebookerprizes.com prize-year pages
+    "web:nba_archive": {max_age_days: 365, not_found_days: 30}  # nationalbook.org award-year pages
 
 windmill:
   workspace: booklist-windmill

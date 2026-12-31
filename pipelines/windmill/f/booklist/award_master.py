@@ -80,8 +80,19 @@ def cycle_num(c):
 def held(cat, cycle):
     """The ladder stages a category held in a cycle, by its registry stage periods (winner always)."""
     n = cycle_num(cycle)
-    return [st for st, frm in sorted((cat.get("stages") or {}).items(), key=lambda x: LADDER_ORDER.index(x[0]))
-            if n is None or n >= int(frm)] + ["winner"]
+    out = []
+    for st, p in sorted((cat.get("stages") or {}).items(), key=lambda x: LADDER_ORDER.index(x[0])):
+        frm, skip = period(p)
+        if n is None or (n >= int(frm) and str(cycle) not in skip):
+            out.append(st)
+    return out + ["winner"]
+
+
+def period(p):
+    """A stage period: "2001" (held from that cycle), or {from: "1951", except: ["1954"]}."""
+    if isinstance(p, dict):
+        return p["from"], {str(c) for c in p.get("except", [])}
+    return p, set()
 
 
 LADDER_ORDER = ["longlist", "shortlist", "winner"]
@@ -100,12 +111,12 @@ def stage_periods(reg, stages, problems):
         cyc = cid.split(":", 3)[3]
         h = held(cat, cyc)
         for st in sorted(have & set(LADDER_ORDER) - set(h)):
-            problems.append(f"{cid.split(':', 1)[1]}: {st} records, but the registry has no {st} before "
-                            f"{cat['stages'][st]}" if st in cat["stages"] else
+            problems.append(f"{cid.split(':', 1)[1]}: {st} records, but the registry has no {st} in that "
+                            f"cycle ({cat['stages'][st]})" if st in cat["stages"] else
                             f"{cid.split(':', 1)[1]}: {st} records, but the registry lists no {st} stage")
         for st in [x for x in h if x not in have]:
             problems.append(f"{cid.split(':', 1)[1]}: no {st} records (the {st} was held from "
-                            f"{cat['stages'].get(st, 'the start')})")
+                            f"{period(cat['stages'][st])[0] if st in cat['stages'] else 'the start'})")
 
 
 def apply_decisions(stages, decisions, problems):
