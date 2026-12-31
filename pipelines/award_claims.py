@@ -293,6 +293,7 @@ def accept(award, cat, src, findings):
         verb = "add" if kind == "award_stage_add" else "remove"
         k = f"award_decision:{verb}:{award}:{cat}:{x['cycle']}:{x['work_id']}:{x['stage']}"
         said = (f"lists it at {x['stage']} in {x['cycle']}" if verb == "add"
+                else f"lists it below {x['stage']} in {x['cycle']}" if f["verdict"] == "other_stage"
                 else f"does not list it in {x['cycle']}")
         docs.append({"k": k, "v": {
             "type": "decision", "kind": kind, "entity": "award_stage", "status": "accepted",

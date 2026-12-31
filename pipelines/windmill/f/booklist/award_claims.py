@@ -75,6 +75,13 @@ def corrections(findings):
         if f["verdict"] in ("other_stage", "missing", "other_cycle"):
             out.append((f, "award_stage_add", {"cycle": f["cycle"], "work_id": f["work_id"],
                                                "stage": tops[0]["stage"], "claim": tops[0].get("key")}))
+        if f["verdict"] == "other_stage":
+            # ours went higher than the source's top stage (a finalist recorded as winner): remove it
+            src_top = LADDER.get(tops[0]["stage"], 0) if tops else 0
+            for o in f["ours"]:
+                if o["cycle"] == f["cycle"] and LADDER.get(o["stage"], 0) > src_top:
+                    out.append((f, "award_stage_remove", {"cycle": o["cycle"], "work_id": f["work_id"],
+                                                          "stage": o["stage"], "claim": None}))
         if f["verdict"] == "unlisted":
             for o in f["ours"]:
                 if o["cycle"] != f["cycle"]:
