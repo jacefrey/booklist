@@ -8,6 +8,8 @@
 # longlists included.
 #
 # status   wanted        no work of ours matches any claim for the book
+#          accepted      the owner accepted its Open Library candidate (a decision); the work is
+#                        being established
 #          established   a claim for the book now matches one of our works (work_id)
 #          out_of_scope  the owner decided it doesn't belong (kept on every rebuild)
 # Fields other steps own (candidate: an Open Library match proposed for review) are kept.
@@ -16,7 +18,7 @@ import hashlib
 from f.booklist import award_reconcile as AR
 
 LADDER = {"longlist": 1, "shortlist": 2, "winner": 3}
-KEEP = ("candidate", "decision", "first_seen")
+KEEP = ("candidate", "decision", "first_seen", "new_work")
 
 
 def book_key(title, author):
@@ -52,6 +54,8 @@ def build(claims, have, now):
              "work_id": matched[0] if matched else None, "updated_at": now}
         if old and old.get("status") == "out_of_scope":
             e["status"] = "out_of_scope"
+        elif not matched and old and old.get("status") == "accepted":
+            e["status"] = "accepted"  # the owner took the candidate; the work isn't built yet
         elif matched:
             e["status"] = "established"
             if len(matched) > 1:
@@ -105,6 +109,7 @@ def judge(entry, docs, by_ol, title_search=False):
             continue
         ol = (d.get("key") or "").rsplit("/", 1)[-1]
         rows.append({"work": f"openlibrary:{ol}", "title": d.get("title"), "authors": d.get("author_name") or [],
+                     "author_keys": d.get("author_key") or [],
                      "first_publish_year": fy, "edition_count": d.get("edition_count") or 0,
                      "title_match": title or "an edition's", "author_match": author, "year_fits": fits,
                      "ours": by_ol.get(ol)})
@@ -123,3 +128,35 @@ def judge(entry, docs, by_ol, title_search=False):
         best = sorted(rows, key=lambda r: (not r["author_match"], not r["year_fits"], -r["edition_count"]))[0]
         return {"verdict": "weak", "best": best, "alternatives": [r for r in rows if r is not best][:8]}
     return {"verdict": "none", "best": None, "alternatives": []}
+
+
+# ---------------------------------------------------------------- establishing a work
+#
+# An accepted entry becomes a work hub (core.works) like the Master v2 ones, seeded from the
+# accepted Open Library work and the award claims. Its author is ours if one of our authors has
+# the Open Library author key, else a new author hub (core.authors) with an Open Library link
+# (core.author_ids), which the author sourcing run then crosswalks. form_class comes from the
+# award's scope (these awards are for novels); the work's own sources can overrule it later.
+
+
+def new_work(key, e, author_id, author_name, now):
+    best = e["candidate"]["best"]
+    ol = best["work"].split(":", 1)[1]
+    return {"type": "work", "title": e["title"], "author": author_name, "author_id": author_id,
+            "first_pub_year": best.get("first_publish_year"), "form_class": "novel", "in_scope": True,
+            "ids": {"openlibrary": ol, "booklist_v2": None, "wikidata": None},
+            "openlibrary": {"title": best.get("title"), "authors": [f"/authors/{k}" for k in best.get("author_keys") or []]},
+            "match": {"status": "verified", "confidence": "high", "reason": "owner accepted the Open Library candidate",
+                      "form_basis": "award scope (novel prizes)", "year_flag": None},
+            "seed": {"source": "award_claims", "wanted": key, "book_ids": e.get("book_ids", []),
+                     "claims": [r["claim"] for r in e["reasons"]], "ol_title": best.get("title"),
+                     "ol_authors": ", ".join(best.get("authors") or []), "ol_editions": best.get("edition_count"),
+                     "ol_first_pub": best.get("first_publish_year"), "decision": e.get("decision")},
+            "checked_at": now}
+
+
+def new_author(name, ol_key, name_key):
+    return {"type": "author", "name": name, "name_key": name_key, "name_variants": [name],
+            "ids": {"openlibrary": ol_key, "openlibrary_duplicates": []}, "openlibrary_names": {ol_key: name},
+            "method": "Open Library author of an award-listed work", "n_works": 1, "n_works_checked": 1,
+            "agreement": 1, "seed": {"source": "award_claims"}}

@@ -936,3 +936,19 @@ source's authorship is in `vault.authorship`; `vault.represents` links our
 work and author hubs to them (`from: award_claims`, with how they matched).
 Claims and wanted works carry the book ID. `author_xref.py` removes only its
 own represents links (`from: core.author_ids`).
+
+Candidates and establishing (`wanted_works.py`):
+`--candidates` searches Open Library for each wanted book (title and author,
+then title alone, then free text; cached as `ol:title-search`) and keeps a
+judged candidate on the entry: `ours`, `strong` (title and author fit, the
+record with most editions; Open Library duplicates counted), `weak` (found by
+an edition's title, or a partial fit) or `none`. `--accept-strong` records
+the owner's acceptance of each strong candidate (`wanted_work_accept`
+decisions; entry status `accepted`). `--establish` builds a work hub in
+`core.works` for each accepted entry (seeded from the Open Library work and
+the claims; `form_class` novel from the award's scope), with its author
+ours by Open Library author key or name, else a new author hub and its Open
+Library link in `core.author_ids`. Their authors get `priority` 1, which
+`run_authors.py` runs first, and authors already built are queued again.
+Then `award_claims.py --accept`, `award_master.py` and `award_claims.py`
+give the new works their award records.

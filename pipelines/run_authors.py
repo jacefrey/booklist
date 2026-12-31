@@ -60,7 +60,8 @@ STEPS = [
 
 
 def queue(names=None):
-    authors = q("SELECT META(a).id AS id, a.name, a.n_works FROM booklist.core.authors AS a WHERE a.type = 'author'")
+    authors = q("SELECT META(a).id AS id, a.name, a.n_works, a.priority FROM booklist.core.authors AS a "
+                "WHERE a.type = 'author'")
     if names:
         keep = {AX.find_author(n)["id"] for n in names}
         authors = [a for a in authors if a["id"] in keep]
@@ -69,7 +70,8 @@ def queue(names=None):
     for n in range(0, len(keys), 500):
         for r in q("SELECT META(r).id AS k, r.status FROM booklist.ops.runs AS r USE KEYS $k", {"k": keys[n:n + 500]}):
             state[r["k"].split(":", 1)[1]] = r["status"]
-    authors.sort(key=lambda a: (-(a.get("n_works") or 0), a["name"]))
+    # priority first (authors of works just established), then most works first
+    authors.sort(key=lambda a: (-(a.get("priority") or 0), -(a.get("n_works") or 0), a["name"]))
     return authors, state
 
 
