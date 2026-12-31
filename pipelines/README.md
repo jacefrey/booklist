@@ -829,3 +829,28 @@ lists. The review lists cycles with more than one winner: some are joint
 prizes, others are rows labelled with a publication year instead of the award
 year, or finalists labelled as winners; they wait for the Wikidata/Wikipedia
 reconcile. Award Wikidata IDs are filled by that reconcile, not by hand.
+
+### Awards reconcile with Wikidata (2026-12-31)
+
+```sh
+python pipelines/award_reconcile.py [--dry-run] [--review FILE]
+```
+
+Run after `award_master.py`. Finds the Wikidata item of each award and
+category (by its names, its `search:` names and the Master v2 list names;
+only award or prize items; a `wikidata:` pin in awards.yaml outranks the
+lookup), then reads each category item's P166 (won) and P1411 (nominated)
+statements with their P585 year and, for statements on a person, P1686 (for
+work). A statement's work is matched to ours by Open Library ID, Wikidata ID,
+then title and author's surname, preferring the copy that has a record in the
+category. Matches go on the stage record as `sources.wikidata`; disagreements
+go to `ops.award_checks` with a verdict: `other_cycle` (same work and stage,
+another cycle), `other_stage`, `missing` (a work we have, with no record in
+the category) and `unconfirmed` (our winner, no Wikidata win, in a category
+where Wikidata records wins). Nothing in our stage records is changed by a
+finding; corrections wait for a decision.
+
+`originals:` in awards.yaml: a one-off "best of" contest chose among the
+category's past winners, and the spreadsheet kept only the "best of" row for
+those books, so each row also records the original win in the cycle of its
+year (this restored six Booker and six James Tait Black winners).

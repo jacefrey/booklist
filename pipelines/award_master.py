@@ -39,9 +39,17 @@ def read(reg):
     return lists, rows
 
 
+# Fields other steps own (award_reconcile.py), kept when a record is rebuilt.
+KEEP = {"awards": ("wikidata", "wikidata_how"), "award_categories": ("wikidata", "wikidata_how"),
+        "award_cycles": ("announced",)}
+
+
 def write(out):
     for coll in ("awards", "award_categories", "award_cycles"):
-        docs = [{"k": k, "v": v} for k, v in out[coll].items()]
+        kept = {r["k"]: r["v"] for r in AX.q(
+            f"SELECT META(x).id AS k, x AS v FROM {CORE}.{coll} x WHERE x.{INDEXED[coll]} IS NOT MISSING")}
+        docs = [{"k": k, "v": {**v, **{f: kept[k][f] for f in KEEP[coll] if k in kept and kept[k].get(f)}}}
+                for k, v in out[coll].items()]
         for n in range(0, len(docs), 200):
             AX.q(f"UPSERT INTO {CORE}.{coll} (KEY k, VALUE v) SELECT d.k, d.v FROM $docs AS d",
                  {"docs": docs[n:n + 200]})

@@ -107,6 +107,10 @@ def build(reg, lists, rows):
             # A one-off contest: the row's year is the book's original win, kept as evidence.
             stages[f"award_stage:{akey}:{ckey}:{cyc}:{row['work_id']}:{stage}"]["sources"]["master_v2"][-1][
                 "year"] = cycle_label(row["year"])
+            orig = cat.get("originals")
+            if orig:
+                add_stage(akey, orig, cycle_label(row["year"]), row, "winner", "Winner",
+                          rule=f"implied: {cat['name']} chose among the {a['categories'][orig]['name']} winners")
         imp = cat.get("implies")
         if imp and stage == "winner":
             add_stage(akey, imp, cyc, row, "winner", "Winner",

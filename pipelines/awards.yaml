@@ -19,8 +19,14 @@
 # default_stage is the stage for a row whose label names none; implies names
 # a category whose winner this category's winner also is (Costa Book of the
 # Year is chosen from the category winners).
+# search: more names to look the award or category up by on Wikidata (each
+# category is also looked up as "<award name> for <category name>"); a
+# wikidata: pin outranks the lookup.
 # cycle: the cycle label of a one-off contest (the rows' own year is the
 # book's original win, kept as evidence).
+# originals: the category whose winners the one-off contest chose among; each
+# of its rows also records that original win, in the cycle of the row's year
+# (the spreadsheet kept only the "best of" row for these books).
 # winner_rule most_votes: the label carries reader votes; the most-voted
 # nominee of each cycle is the winner (none when several tie).
 
@@ -53,7 +59,8 @@ awards:
     lists: [Man Booker Prize]
     categories:
       fiction: {name: Booker Prize, default: true}
-      best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008"}
+      best_of: {name: Best of the Booker, match: "best of the booker", one_off: true, cycle: "2008",
+                originals: fiction, search: [The Best of the Booker]}
 
   botm:
     name: Book of the Month Book of the Year
@@ -79,7 +86,7 @@ awards:
     ended: "2021"
     lists: ["Costa (Whitbread) Novel Award"]
     categories:
-      novel: {name: Novel Award, default: true}
+      novel: {name: Novel Award, default: true, search: [Costa Book Award for Novel]}
       book_of_the_year: {name: Book of the Year, match: "book of the year", implies: novel}
 
   dylan_thomas:
@@ -110,11 +117,13 @@ awards:
     lists: ["Goodreads Choice Awards: Readers' Favorite Fiction"]
     categories:
       fiction: {name: Fiction, default: true, default_stage: shortlist, label: Final round nominee,
-                winner_rule: most_votes}
+                winner_rule: most_votes, search: [Goodreads Choice Award for Best Fiction]}
 
   heartland:
     name: Heartland Prize
     names: [{name: Chicago Tribune Heartland Prize}]
+    # Wikidata's item has no English label, so no name finds it (found with Wikidata's search).
+    wikidata: Q16995068
     kind: juried
     lists: [Chicago Tribune Heartland Prize]
     categories:
@@ -136,12 +145,14 @@ awards:
 
   james_tait_black:
     name: James Tait Black Memorial Prizes
+    search: [James Tait Black Memorial Prize]
     kind: juried
     lists: [James Tait Black]
     categories:
-      fiction: {name: Fiction, default: true}
+      # Wikidata has one item for the fiction and biography prizes together.
+      fiction: {name: Fiction, default: true, wikidata: Q392586}
       best_of: {name: Best of the James Tait Black, match: "best of the james tait black", one_off: true,
-               cycle: "2012"}
+               cycle: "2012", originals: fiction}
 
   kirkus:
     name: Kirkus Prize
@@ -152,6 +163,7 @@ awards:
 
   la_times:
     name: Los Angeles Times Book Prizes
+    search: [Los Angeles Times Book Prize]
     kind: juried
     lists: [LA Times Book Prize for Fiction]
     categories:
@@ -159,12 +171,15 @@ awards:
 
   national_book_award:
     name: National Book Awards
+    search: [National Book Award]
+    # Two items carry the name; the other (Q137593242) is an empty duplicate.
+    wikidata: Q572316
     kind: juried
     lists: [National Book Award for Fiction]
     categories:
       fiction: {name: Fiction, default: true}
       best_of: {name: Best of the National Book Awards Fiction, match: "best of the national book awards",
-                one_off: true, default_stage: winner, cycle: "2009"}
+                one_off: true, default_stage: winner, cycle: "2009", originals: fiction}
 
   nbcc:
     name: National Book Critics Circle Award
