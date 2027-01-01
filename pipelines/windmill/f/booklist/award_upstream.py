@@ -21,6 +21,11 @@ in time and, on a person, P1686 for work), from award_reconcile.py's findings an
                   proposes items).
   award_add_work  a statement on a person with no P1686 (for work): add our work's item.
 Each carries QuickStatements lines (data.quickstatements); a statement is removed by its ID.
+A fix that replaces a statement keeps what other editors put on it (keep_citations, given the
+statement as Wikidata holds it now): its other qualifiers go on the new statement (not on a move to
+another prize, where they describe the old one: those are listed instead) and each of its
+references is added back, one QuickStatements line per reference, beside our own. The references
+are listed in the proposal (data.carried) for review, since one may support the wrong fact.
 
 Open Library, from the works the award work established (wanted_works.py):
   add_work        an established work Open Library doesn't have
@@ -68,6 +73,95 @@ def statement(item, kind, cat_qid, cycle, url, for_work=None):
     if for_work and for_work != item:
         q += f"|P1686|{for_work}"
     return q + (f'|S854|"{url}"' if url else "")
+
+
+def qs_value(snak):
+    """A snak's value in QuickStatements form, or None where QuickStatements can't write it."""
+    if snak.get("snaktype") in ("somevalue", "novalue"):
+        return snak["snaktype"]
+    dv = snak.get("datavalue") or {}
+    v, t = dv.get("value"), dv.get("type")
+    if t == "wikibase-entityid":
+        return v.get("id")
+    if t == "string":
+        return '"' + v.replace('"', '\\"') + '"'
+    if t == "time":
+        return f"{v['time']}/{v['precision']}"
+    if t == "monolingualtext":
+        return f'{v["language"]}:"{v["text"]}"'
+    if t == "quantity":
+        return v["amount"] + ("" if v.get("unit", "1") == "1" else "U" + v["unit"].rsplit("/Q", 1)[-1])
+    return None
+
+
+def snaks_qs(snaks, order, prefix, skip=()):
+    """'|P…|value' pairs for the snaks, in their order; (text, [properties not writable])."""
+    out, lost = "", []
+    for p in order or list(snaks):
+        if p in skip:
+            continue
+        for sn in snaks.get(p, []):
+            v = qs_value(sn)
+            if v is None:
+                lost.append(p)
+            else:
+                out += f"|{'S' + p[1:] if prefix == 'S' else p}|{v}"
+    return out, lost
+
+
+def describe_ref(ref):
+    parts = []
+    for p in ref.get("snaks-order") or list(ref.get("snaks") or {}):
+        for sn in ref["snaks"].get(p, []):
+            parts.append(f"{p} {qs_value(sn)}")
+    return "; ".join(parts)
+
+
+def keep_citations(prop, claim):
+    """Rewrite an award_fix that replaces a statement so the new statement keeps the old one's other
+    qualifiers and references. claim: the statement as Wikidata holds it now, or None if it is gone
+    (then the fix is held: someone has already changed it). Returns the proposal, or None."""
+    d = prop["v"]["data"]
+    qs = d.get("quickstatements") or []
+    if claim is None:
+        return None
+    if len(qs) < 2:  # a plain removal: nothing to carry
+        d["carried"] = {"references": [describe_ref(r) for r in claim.get("references") or []], "rank": claim.get("rank")}
+        return prop
+    new = qs[1]
+    base, _, ours = new.partition("|S854|")
+    quals, lost = snaks_qs(claim.get("qualifiers") or {}, claim.get("qualifiers-order"), "",
+                           skip=("P585", "P1686"))
+    dropped = None
+    if qs_value(claim.get("mainsnak") or {}) != base.split("|")[2] and quals:
+        dropped, quals = quals.strip("|"), ""  # a move to another prize: its qualifiers describe the old one
+    lines = [f"-STATEMENT|{d['statement']}", base + quals + (f"|S854|{ours}" if ours else "")]
+    refs = []
+    for r in claim.get("references") or []:
+        text, rl = snaks_qs(r.get("snaks") or {}, r.get("snaks-order"), "S")
+        lost += rl
+        if ours and text == f"|S854|{ours}":
+            continue  # the same citation as ours
+        if text:
+            lines.append(base + quals + text)
+            refs.append(describe_ref(r))
+    d["quickstatements"] = lines
+    d["carried"] = {"qualifiers": quals.strip("|") or None, "references": refs, "rank": claim.get("rank"),
+                    "dropped_qualifiers": dropped, "not_writable": sorted(set(lost)) or None}
+    extra = []
+    if refs:
+        extra.append(f"Keeps its {len(refs)} reference{'s' if len(refs) > 1 else ''}: " + " | ".join(refs) + ".")
+    if quals:
+        extra.append(f"Keeps its qualifiers {quals.strip('|')}.")
+    if dropped:
+        extra.append(f"Leaves out its qualifiers {dropped}, which describe the old prize.")
+    if claim.get("rank") != "normal":
+        extra.append(f"The old statement's rank was {claim.get('rank')}; QuickStatements sets normal.")
+    if lost:
+        extra.append(f"Can't carry {', '.join(sorted(set(lost)))} with QuickStatements: copy by hand.")
+    if extra:
+        prop["v"]["text"] = prop["v"]["text"] + " " + " ".join(extra)
+    return prop
 
 
 def wikidata(cat, records, findings, qids, covered, held_stages, misfiled=None):

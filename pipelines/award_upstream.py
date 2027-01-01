@@ -91,6 +91,36 @@ def work_items(work_ids, records, http, rule):
     return {w: work_of.get(q, q) for w, q in out.items() if work_of.get(q, q)}
 
 
+def current_statement(entity, sid):
+    """The statement with ID sid in an EntityData body, or None."""
+    e = next(iter(((entity or {}).get("entities") or {}).values()), {}) if entity else {}
+    for cs in (e.get("claims") or {}).values():
+        for c in cs:
+            if c.get("id") == sid:
+                return c
+    return None
+
+
+def keep_citations(p, held):
+    """Give a replacing award_fix the old statement's qualifiers and references, as Wikidata holds
+    them now (entity JSON, at most a day old). A statement that is gone is held, not proposed."""
+    d = p["v"]["data"]
+    if p["v"]["kind"] != "award_fix":
+        return p
+    stats = {"cached": 0, "fetched": 0, "new": 0, "changed": 0, "failed": 0}
+    ident = f"wikidata:{d['item']}"
+    rec = AX.load_records([ident], FETCHER, 1, stats).get(ident)
+    if not rec or rec["status"] != 200:
+        raise RuntimeError(f"Wikidata {d['item']} could not be read; not queuing a fix without its statement")
+    out = AU.keep_citations(p, current_statement(rec["body"], d["statement"]))
+    if out is None:
+        held.append(f"Wikidata {d['item']} {d.get('label')}: statement {d['statement']} is no longer there")
+    return out
+
+
+FETCHER = None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--award", action="append", help="award key (default: every award with a backed source)")
@@ -104,6 +134,8 @@ def main():
 
 def run(reg, args):
     """Also called at the end of award_reconcile.py (args: award, dry_run, review)."""
+    global FETCHER
+    FETCHER = FETCHER or AX.Fetcher()
     http = requests.Session()
     http.headers.update({"User-Agent": V.USER_AGENT, "Accept": "application/sparql-results+json"})
     rule = AX.rule("wdq:sparql")
@@ -199,6 +231,7 @@ def run(reg, args):
             held.append(h)
 
     props = list({p["k"]: p for p in reversed(props)}.values())[::-1]  # one per key: the first
+    props = [p for p in props if keep_citations(p, held)]
     kinds = {}
     for p in props:
         k = f"{p['v']['source']}:{p['v']['kind']}"

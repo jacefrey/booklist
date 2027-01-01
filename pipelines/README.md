@@ -981,7 +981,13 @@ for the cycles and stages those sources read. Rules in
 - Wikidata `award_fix`: a statement on a category item with the wrong stage
   or year, or in a covered cycle the source has no such book for (removed,
   or moved to the prize the registry's `wikidata_misfiled` names). Statements
-  are removed by ID (`-STATEMENT` in QuickStatements).
+  are removed by ID (`-STATEMENT` in QuickStatements). A replacement keeps
+  what other editors added: the old statement is read from Wikidata (entity
+  JSON, at most a day old), its other qualifiers go on the new statement (not
+  on a move to another prize, where they are listed instead) and each of its
+  references is added back by one more QuickStatements line. The references
+  are listed in the proposal (`data.carried`) for review. A statement that is
+  already gone is held, not proposed.
 - Wikidata `award_add`: a backed record with no statement, added on the
   work's item (an edition item is resolved to its work) with year and the
   source's page as reference. Works with no item are counted only.
