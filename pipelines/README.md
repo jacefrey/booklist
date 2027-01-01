@@ -987,7 +987,9 @@ for the cycles and stages those sources read. Rules in
   on a move to another prize, where they are listed instead) and each of its
   references is added back by one more QuickStatements line. The references
   are listed in the proposal (`data.carried`) for review. A statement that is
-  already gone is held, not proposed.
+  already gone is held, not proposed. Where the item has another statement
+  for the same prize, QuickStatements would add to that one, so the fix is
+  an edit by hand (`data.by_hand`) with no QuickStatements lines.
 - Wikidata `award_add`: a backed record with no statement, added on the
   work's item (an edition item is resolved to its work) with year and the
   source's page as reference. Works with no item are counted only.

@@ -24,7 +24,9 @@ Each carries QuickStatements lines (data.quickstatements); a statement is remove
 A fix that replaces a statement keeps what other editors put on it (keep_citations, given the
 statement as Wikidata holds it now): its other qualifiers go on the new statement (not on a move to
 another prize, where they describe the old one: those are listed instead) and each of its
-references is added back, one QuickStatements line per reference, beside our own. The references
+references is added back, one QuickStatements line per reference, beside our own. Where the item has
+another statement for the same prize, QuickStatements would add to that one instead of making a
+new one, so the fix is an edit by hand (data.by_hand) and carries no QuickStatements lines. The references
 are listed in the proposal (data.carried) for review, since one may support the wrong fact.
 
 Open Library, from the works the award work established (wanted_works.py):
@@ -117,7 +119,7 @@ def describe_ref(ref):
     return "; ".join(parts)
 
 
-def keep_citations(prop, claim):
+def keep_citations(prop, claim, clash=None):
     """Rewrite an award_fix that replaces a statement so the new statement keeps the old one's other
     qualifiers and references. claim: the statement as Wikidata holds it now, or None if it is gone
     (then the fix is held: someone has already changed it). Returns the proposal, or None."""
@@ -130,6 +132,19 @@ def keep_citations(prop, claim):
         return prop
     new = qs[1]
     base, _, ours = new.partition("|S854|")
+    if clash:  # QuickStatements would add to that statement, not make a new one: edit by hand
+        item, pid = base.split("|")[0], base.split("|")[1]
+        year = next((x for x in base.split("|") if x.startswith("+")), "")[1:5]
+        d["quickstatements"] = []
+        d["by_hand"] = (f"On https://www.wikidata.org/wiki/{item}#{pid}, edit statement {d['statement']} in "
+                        f"place: set it to {base.split('|')[2]}, point in time (P585) {year}"
+                        + (f", reference URL (P854) {ours.strip(chr(34))}" if ours else "") +
+                        ". QuickStatements can't be used: the item has another statement for the same prize ("
+                        + ", ".join(clash) + ").")
+        d["carried"] = {"references": [describe_ref(r) for r in claim.get("references") or []],
+                        "rank": claim.get("rank")}
+        prop["v"]["text"] += " By hand: " + d["by_hand"]
+        return prop
     quals, lost = snaks_qs(claim.get("qualifiers") or {}, claim.get("qualifiers-order"), "",
                            skip=("P585", "P1686"))
     dropped = None

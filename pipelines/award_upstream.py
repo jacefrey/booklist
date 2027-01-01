@@ -112,7 +112,15 @@ def keep_citations(p, held):
     rec = AX.load_records([ident], FETCHER, 1, stats).get(ident)
     if not rec or rec["status"] != 200:
         raise RuntimeError(f"Wikidata {d['item']} could not be read; not queuing a fix without its statement")
-    out = AU.keep_citations(p, current_statement(rec["body"], d["statement"]))
+    claim = current_statement(rec["body"], d["statement"])
+    qs = d.get("quickstatements") or []
+    clash = []
+    if claim and len(qs) > 1:
+        _, pid, val = qs[1].split("|")[:3]
+        e = next(iter((rec["body"].get("entities") or {}).values()), {})
+        clash = [c["id"] for c in (e.get("claims") or {}).get(pid, [])
+                 if c["id"] != d["statement"] and AU.qs_value(c.get("mainsnak") or {}) == val]
+    out = AU.keep_citations(p, claim, clash)
     if out is None:
         held.append(f"Wikidata {d['item']} {d.get('label')}: statement {d['statement']} is no longer there")
     return out
