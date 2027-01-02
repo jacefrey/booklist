@@ -166,6 +166,9 @@ def gather(author, args, fetcher, http, stats):
     for w in works:
         w["ol_rec"] = W.parse_ol_work((recs.get(f"openlibrary:{w['ol']}") or {}).get("body"))
         w["editions"] = W.parse_ol_editions((recs.get(f"ol-editions:{w['ol']}") or {}).get("body"))
+        missing = [i for i in w["wd"] if not (recs.get(i) or {}).get("body")]
+        if missing:
+            raise RuntimeError(f"Wikidata records could not be loaded for {w['title']}: {', '.join(missing)}")
         w["wd_rec"] = {i: W.parse_wd_work((recs.get(i) or {}).get("body"), i.split(":", 1)[1]) for i in w["wd"]}
         # a title match can be an edition item (P629 "edition of", or an instance of version/edition)
         w["wd_title_editions"] = [i for i, p in w["wd_rec"].items() if p["edition_of"] or "Q3331189" in p["instance_of"]]
